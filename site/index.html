@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vanish Sound: YouTube Music без рекламы</title>
+<meta name="claude:search" content="Страница плеера Vanish Sound для YouTube Music. Можно выбрать обложку и увидеть, как плеер и вся страница меняют цвет, посмотреть ролик, сравнить темы и скачать программу для Windows, Android или Linux. Тёмная страница с крупными снимками приложения. Landing page for a music player app.">
+<meta name="description" content="Бесплатный плеер YouTube Music для Windows, Android и Linux. Без рекламы, с темами, караоке, общей комнатой и переносом плейлистов из Spotify и SoundCloud.">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="Vanish Sound">
+<meta property="og:description" content="Плеер, который светится цветом твоей песни. Бесплатно для Windows, Android и Linux.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://darkwzer232.github.io/Vanish-Music-AKA-Youtube-Music/img/poster.jpg">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="preload" href="fonts/unbounded-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="light" aria-hidden="true"></div>
+
+<header>
+  <a class="brand" href="#top"><img src="logo.svg" alt="" width="38" height="38">Vanish Sound</a>
+  <nav aria-label="Разделы">
+    <a href="#film">Ролик</a>
+    <a href="#themes">Темы</a>
+    <a href="#import">Перенос</a>
+    <a href="#get">Скачать</a>
+  </nav>
+</header>
+
+<main id="top">
+  <div class="hero">
+    <h1>Плеер светится цветом твоей песни</h1>
+    <p class="lead">Vanish Sound играет музыку с YouTube Music без рекламы. Бесплатно для Windows, Android и Linux.</p>
+    <div class="acts">
+      <a class="btn" id="main-get" href="#get">Скачать</a>
+      <a class="btn quiet" href="#film">Смотреть ролик</a>
+    </div>
+    <div class="player">
+      <img class="shot" id="song" src="img/song-sun.webp" width="1600" height="900" alt="Главная страница Vanish Sound: играет песня, фон окрашен в цвета её обложки" fetchpriority="high">
+      <fieldset class="covers" id="covers"><legend>Выбери обложку</legend></fieldset>
+    </div>
+  </div>
+
+  <section class="film" id="film">
+    <h2>42 секунды, чтобы всё увидеть</h2>
+    <video controls playsinline preload="none" poster="img/poster.jpg" width="1920" height="1080" src="vanish-sound.mp4"></video>
+  </section>
+
+  <section class="themes" id="themes">
+    <div class="row">
+      <div>
+        <h2>Выглядит так, как хочешь ты</h2>
+        <p class="soft">Семь готовых тем, десять видов частиц, разные шрифты и цвета. Можно собрать свою тему и отправить её другу кодом.</p>
+      </div>
+      <fieldset class="pick" id="theme-pick" aria-label="Тема">
+        <label><input type="radio" name="theme" value="glass" checked><span>Жидкое стекло</span></label>
+        <label><input type="radio" name="theme" value="hifi"><span>Хай-фай</span></label>
+        <label><input type="radio" name="theme" value="material"><span>Material You</span></label>
+        <label><input type="radio" name="theme" value="notes"><span>Частицы</span></label>
+      </fieldset>
+    </div>
+    <img class="shot" id="theme" src="img/theme-glass.webp" width="1600" height="900" loading="lazy" alt="Vanish Sound в теме «Жидкое стекло»">
+  </section>
+
+  <section class="import" id="import">
+    <div>
+      <h2>Забери свои плейлисты с собой</h2>
+      <ul>
+        <li><h3>Spotify</h3><p class="soft">Любимые песни и плейлисты любой длины.</p></li>
+        <li><h3>SoundCloud</h3><p class="soft">Вставь ссылку на профиль: придут лайки и открытые плейлисты. Входить не нужно.</p></li>
+        <li><h3>YouTube, Apple Music, Deezer</h3><p class="soft">По ссылке на песню, альбом или плейлист.</p></li>
+      </ul>
+    </div>
+    <div class="crop"><img src="img/import.webp" width="1128" height="840" loading="lazy" alt="Перенос из Spotify: каждая песня рядом с найденной на YouTube Music"></div>
+  </section>
+
+  <section class="sing">
+    <div>
+      <h2>Включи караоке и пой</h2>
+      <p class="soft">Строка загорается вместе с песней. Работает на компьютере и телефоне, если для песни есть текст.</p>
+    </div>
+    <img src="img/karaoke.webp" width="1600" height="900" loading="lazy" alt="Караоке на весь экран: строка песни закрашивается по ходу музыки">
+  </section>
+
+  <section class="room">
+    <h2>Слушайте одну песню вдвоём</h2>
+    <p class="soft">Открой комнату и позови друга. Песня идёт у вас в одном месте, а рядом есть чат.</p>
+    <div class="duo">
+      <img class="shot" src="img/friends.webp" width="1600" height="900" loading="lazy" alt="Общая комната и чат с другом на компьютере">
+      <img class="phone" src="img/phone.webp" width="780" height="1688" loading="lazy" alt="Та же песня в Vanish Sound на телефоне">
+    </div>
+  </section>
+
+  <section class="get" id="get">
+    <h2>Скачай Vanish Sound</h2>
+    <p class="soft ver">Сейчас последняя версия: <span id="ver">2.0.22</span>. Дальше приложение обновляется само по кнопке.</p>
+    <div class="files">
+      <div class="file"><h3>Windows</h3><p class="soft">Windows 10 и 11. Если появится окно SmartScreen, нажми «Подробнее», потом «Выполнить в любом случае»: у установщика нет платной подписи Microsoft.</p><div class="btns"><a class="btn" data-file="-setup.exe">Скачать .exe</a></div></div>
+      <div class="file"><h3>Android</h3><p class="soft">Android 7 и новее. Телефон попросит разрешить установку из браузера.</p><div class="btns"><a class="btn" data-file=".apk">Скачать .apk</a></div></div>
+      <div class="file"><h3>Linux</h3><p class="soft">.deb для Ubuntu, Debian и Mint, AppImage для остальных систем.</p><div class="btns"><a class="btn" data-file=".deb">Скачать .deb</a><a class="btn quiet" data-file=".AppImage">Скачать AppImage</a></div></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Vanish Sound сделан независимо и не связан с YouTube, Google, Spotify и SoundCloud. Песни на снимках придуманы. Права на песни и обложки в ролике принадлежат их авторам.</p>
+  <a href="https://github.com/darkwzer232/Vanish-Music-AKA-Youtube-Music">Код на GitHub</a>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
