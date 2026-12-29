@@ -13,7 +13,7 @@ mod loopback;
 mod lyrics;
 mod notify;
 mod originals;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod smtc;
 mod store;
 mod sync;
@@ -40,6 +40,21 @@ fn game_running() -> bool {
     }
     #[cfg(not(windows))]
     false
+}
+
+/// Before GTK starts. The user's own values win.
+#[cfg(target_os = "linux")]
+fn prepare_display() {
+    use std::env::{set_var, var_os};
+    // Wayland lets no program place its window or listen for global hotkeys: the island needs X11
+    // (XWayland).
+    if var_os("GDK_BACKEND").is_none() && var_os("DISPLAY").is_some() {
+        set_var("GDK_BACKEND", "x11");
+    }
+    // WebKit's faster drawing leaves the window empty with NVIDIA's own driver.
+    if var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() && std::path::Path::new("/proc/driver/nvidia/version").exists() {
+        set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
 }
 
 /// File name of the program whose window is in front.
@@ -89,6 +104,8 @@ mod game_tests {
 pub fn run() {
     #[cfg(all(windows, not(debug_assertions)))]
     smtc::set_app_id("com.vanishsound.app");
+    #[cfg(target_os = "linux")]
+    prepare_display();
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
     // Android: the hidden YouTube Music view behind the app (ytm/host.rs).
     #[cfg(mobile)]
@@ -118,7 +135,7 @@ pub fn run() {
                 app.manage(desktop::Desktop::default());
                 app.manage(discord::Discord::start(app.handle()));
                 desktop::setup_tray(app.handle())?;
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 if let Err(e) = smtc::setup(app.handle()) {
                     eprintln!("media controls: {e}");
                 }

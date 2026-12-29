@@ -87,7 +87,31 @@ fn show(app: &AppHandle, n: Notice) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-#[cfg(not(any(windows, mobile)))]
+#[cfg(target_os = "linux")]
+fn show(app: &AppHandle, n: Notice) -> Result<(), String> {
+    let mut note = notify_rust::Notification::new();
+    // The body may contain markup on Linux, and the text comes from another person.
+    let body = n.body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    note.appname("Vanish Sound").summary(&n.title).body(&body).icon("vanish-sound").action("default", "Открыть");
+    for (text, action) in [(&n.accept, "accept"), (&n.decline, "decline")] {
+        if let Some(text) = text {
+            note.action(action, text);
+        }
+    }
+    let app = app.clone();
+    // Waits until the notification is clicked or closed.
+    std::thread::spawn(move || match note.show() {
+        Ok(shown) => shown.wait_for_action(|action| match action {
+            "default" => on_action(&app, &format!("open:{}", n.who)),
+            "accept" | "decline" => on_action(&app, &format!("{action}:{}", n.who)),
+            _ => {}
+        }),
+        Err(e) => eprintln!("notification: {e}"),
+    });
+    Ok(())
+}
+
+#[cfg(not(any(windows, mobile, target_os = "linux")))]
 fn show(_: &AppHandle, _: Notice) -> Result<(), String> {
     Ok(())
 }

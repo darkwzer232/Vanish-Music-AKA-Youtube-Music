@@ -70,7 +70,7 @@ pub fn load(app: &AppHandle, project: &str) -> Option<Saved> {
 pub fn save(app: &AppHandle, s: &Saved) -> Result<(), String> {
     let p = path(app).ok_or("no data folder")?;
     let json = serde_json::to_vec(s).map_err(|e| e.to_string())?;
-    fs::write(p, crate::import::tokens::protect(&json)?).map_err(|e| e.to_string())
+    crate::import::tokens::write_private(&p, &crate::import::tokens::protect(&json)?)
 }
 
 pub fn forget(app: &AppHandle) {

@@ -159,13 +159,33 @@ pub fn activity(track: &TrackInfo, playing: bool, position: f64, duration: f64, 
 
 #[cfg(windows)]
 type Pipe = tokio::net::windows::named_pipe::NamedPipeClient;
+#[cfg(unix)]
+type Pipe = tokio::net::UnixStream;
+
+/// Discord's connection number `i`, in every place where it may be.
+#[cfg(windows)]
+async fn open_pipes(i: u32) -> Vec<Pipe> {
+    let name = format!(r"\\?\pipe\discord-ipc-{i}");
+    tokio::net::windows::named_pipe::ClientOptions::new().open(name).into_iter().collect()
+}
+
+#[cfg(unix)]
+async fn open_pipes(i: u32) -> Vec<Pipe> {
+    let base = ["XDG_RUNTIME_DIR", "TMPDIR"].iter().find_map(|k| std::env::var_os(k)).unwrap_or_else(|| "/tmp".into());
+    let mut found = Vec::new();
+    // The usual package, Flatpak and Snap.
+    for dir in ["", "app/com.discordapp.Discord", "snap.discord"] {
+        let path = std::path::Path::new(&base).join(dir).join(format!("discord-ipc-{i}"));
+        found.extend(Pipe::connect(path).await);
+    }
+    found
+}
 
 struct Actor {
     app: AppHandle,
     tx: mpsc::UnboundedSender<Msg>,
     enabled: bool,
     client_id: String,
-    #[cfg(windows)]
     writer: Option<tokio::io::WriteHalf<Pipe>>,
     conn_id: u64,
     last_attempt: Option<Instant>,
@@ -181,7 +201,6 @@ impl Actor {
             tx,
             enabled: false,
             client_id: String::new(),
-            #[cfg(windows)]
             writer: None,
             conn_id: 0,
             last_attempt: None,
@@ -226,10 +245,7 @@ impl Actor {
                 }
                 Msg::Frame(id, op, body) if id == self.conn_id => self.on_frame(op, body).await,
                 Msg::Closed(id) if id == self.conn_id => {
-                    #[cfg(windows)]
-                    {
-                        self.writer = None;
-                    }
+                    self.writer = None;
                     self.set_status(Status::default());
                 }
                 _ => {}
@@ -259,14 +275,7 @@ impl Actor {
     }
 
     fn connected(&self) -> bool {
-        #[cfg(windows)]
-        {
-            self.writer.is_some()
-        }
-        #[cfg(not(windows))]
-        {
-            false
-        }
+        self.writer.is_some()
     }
 
     async fn ensure_connected(&mut self, force: bool) -> bool {
@@ -287,55 +296,48 @@ impl Actor {
         self.connect().await
     }
 
-    #[cfg(not(windows))]
     async fn connect(&mut self) -> bool {
-        self.set_status(Status { connected: false, username: None, error: Some("Discord status works on Windows only".into()) });
-        false
-    }
-
-    #[cfg(windows)]
-    async fn connect(&mut self) -> bool {
-        use tokio::net::windows::named_pipe::ClientOptions;
         let mut last_err = "Discord Desktop is not running".to_string();
         for i in 0..10 {
-            let Ok(mut pipe) = ClientOptions::new().open(format!(r"\\?\pipe\discord-ipc-{i}")) else { continue };
-            let hello = frame(OP_HANDSHAKE, &json!({ "v": 1, "client_id": self.client_id }));
-            if pipe.write_all(&hello).await.is_err() {
-                continue;
-            }
-            let ready = tokio::time::timeout(Duration::from_millis(1500), Self::await_ready(&mut pipe)).await;
-            // Discord 2.0 opens a pipe that answers the handshake but drops SET_ACTIVITY
-            // (discord-ipc-0 here, the working one was discord-ipc-1): probe with an empty
-            // activity and skip a pipe that does not answer it.
-            let ready = match ready {
-                Ok(Ok(user)) => match Self::probe_activity(&mut pipe).await {
-                    Ok(()) => Ok(Ok(user)),
-                    Err(e) => {
-                        last_err = e;
-                        continue;
-                    }
-                },
-                other => other,
-            };
-            match ready {
-                Ok(Ok(user)) => {
-                    let (mut reader, writer) = tokio::io::split(pipe);
-                    self.conn_id += 1;
-                    let (id, tx) = (self.conn_id, self.tx.clone());
-                    tauri::async_runtime::spawn(async move {
-                        while let Ok((op, body)) = read_frame(&mut reader).await {
-                            if tx.send(Msg::Frame(id, op, body)).is_err() {
-                                return;
-                            }
-                        }
-                        let _ = tx.send(Msg::Closed(id));
-                    });
-                    self.writer = Some(writer);
-                    self.set_status(Status { connected: true, username: Some(user), error: None });
-                    return true;
+            for mut pipe in open_pipes(i).await {
+                let hello = frame(OP_HANDSHAKE, &json!({ "v": 1, "client_id": self.client_id }));
+                if pipe.write_all(&hello).await.is_err() {
+                    continue;
                 }
-                Ok(Err(e)) => last_err = e,
-                Err(_) => {}
+                let ready = tokio::time::timeout(Duration::from_millis(1500), Self::await_ready(&mut pipe)).await;
+                // Discord 2.0 opens a pipe that answers the handshake but drops SET_ACTIVITY
+                // (discord-ipc-0 here, the working one was discord-ipc-1): probe with an empty
+                // activity and skip a pipe that does not answer it.
+                let ready = match ready {
+                    Ok(Ok(user)) => match Self::probe_activity(&mut pipe).await {
+                        Ok(()) => Ok(Ok(user)),
+                        Err(e) => {
+                            last_err = e;
+                            continue;
+                        }
+                    },
+                    other => other,
+                };
+                match ready {
+                    Ok(Ok(user)) => {
+                        let (mut reader, writer) = tokio::io::split(pipe);
+                        self.conn_id += 1;
+                        let (id, tx) = (self.conn_id, self.tx.clone());
+                        tauri::async_runtime::spawn(async move {
+                            while let Ok((op, body)) = read_frame(&mut reader).await {
+                                if tx.send(Msg::Frame(id, op, body)).is_err() {
+                                    return;
+                                }
+                            }
+                            let _ = tx.send(Msg::Closed(id));
+                        });
+                        self.writer = Some(writer);
+                        self.set_status(Status { connected: true, username: Some(user), error: None });
+                        return true;
+                    }
+                    Ok(Err(e)) => last_err = e,
+                    Err(_) => {}
+                }
             }
         }
         self.set_status(Status { connected: false, username: None, error: Some(last_err) });
@@ -344,7 +346,6 @@ impl Actor {
 
     /// Clears our activity and waits for Discord's SET_ACTIVITY reply: proof that this pipe
     /// really shows the status, not only answers the handshake.
-    #[cfg(windows)]
     async fn probe_activity(pipe: &mut Pipe) -> Result<(), String> {
         let nonce = nonce();
         let probe = json!({ "cmd": "SET_ACTIVITY", "args": { "pid": std::process::id(), "activity": null }, "nonce": nonce });
@@ -368,7 +369,6 @@ impl Actor {
     }
 
     /// Handshake answer: the READY event (with the user name) or Discord's reason for closing.
-    #[cfg(windows)]
     async fn await_ready(pipe: &mut Pipe) -> Result<String, String> {
         loop {
             let (op, msg) = read_frame(pipe).await.map_err(|e| e.to_string())?;
@@ -418,14 +418,12 @@ impl Actor {
     }
 
     async fn write(&mut self, op: u32, payload: &Value) -> bool {
-        #[cfg(windows)]
         if let Some(w) = self.writer.as_mut() {
             if w.write_all(&frame(op, payload)).await.is_ok() {
                 return true;
             }
             self.writer = None;
         }
-        let _ = (op, payload);
         false
     }
 
@@ -441,10 +439,7 @@ impl Actor {
         if self.connected() {
             self.write(OP_CLOSE, &json!({})).await;
         }
-        #[cfg(windows)]
-        {
-            self.writer = None;
-        }
+        self.writer = None;
         self.conn_id += 1; // frames from the old pipe are ignored
     }
 

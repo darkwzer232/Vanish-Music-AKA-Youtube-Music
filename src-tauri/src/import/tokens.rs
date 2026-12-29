@@ -48,7 +48,20 @@ pub fn write(app: &AppHandle, tokens: &Tokens) -> Result<(), String> {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_vec(tokens).map_err(|e| e.to_string())?;
-    fs::write(p, protect(&json)?).map_err(|e| e.to_string())
+    write_private(&p, &protect(&json)?)
+}
+
+/// Writes a file with secrets. Outside Windows nothing encrypts them, so nobody but the user
+/// may read the file.
+pub(crate) fn write_private(p: &std::path::Path, data: &[u8]) -> Result<(), String> {
+    let mut open = fs::OpenOptions::new();
+    open.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    let mut file = open.open(p).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut file, data).map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]

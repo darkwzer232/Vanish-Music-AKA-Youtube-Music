@@ -82,9 +82,9 @@ mod imp {
     }
 
     pub fn now_playing(app: &AppHandle, np: super::NowPlaying<'_>) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         crate::smtc::update(app, np);
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         let _ = (app, np);
     }
 

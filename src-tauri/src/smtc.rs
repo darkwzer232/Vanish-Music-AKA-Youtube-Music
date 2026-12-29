@@ -1,4 +1,4 @@
-//! Vanish Sound as a player in Windows' own media controls (volume flyout, lock screen, media
+//! Vanish Sound as a player in the system's own media controls: MPRIS on Linux, and Windows' own (volume flyout, lock screen, media
 //! keys, and other apps that list or control what is playing). The hidden YouTube Music page
 //! would register itself there as "msedgewebview2.exe" with half of the buttons off, so its own
 //! session is switched off (BROWSER_ARGS in ytm/mod.rs).
@@ -22,6 +22,7 @@ pub struct Smtc(Mutex<(MediaControls, Option<Shown>)>);
 
 /// Other apps and Windows show the name and icon of the Start menu shortcut with this id
 /// (a dev build has none, and does not call this).
+#[cfg(windows)]
 #[cfg_attr(debug_assertions, allow(dead_code))]
 pub fn set_app_id(id: &str) {
     let wide: Vec<u16> = id.encode_utf16().chain([0]).collect();
@@ -29,12 +30,21 @@ pub fn set_app_id(id: &str) {
 }
 
 pub fn setup(app: &AppHandle) -> Result<(), String> {
-    let hwnd = app.get_webview_window("main").ok_or("no main window")?.hwnd().map_err(|e| e.to_string())?;
-    let mut controls = MediaControls::new(PlatformConfig { display_name: "Vanish Sound", dbus_name: "vanish_sound", hwnd: Some(hwnd.0) })
+    #[cfg(windows)]
+    let hwnd = Some(app.get_webview_window("main").ok_or("no main window")?.hwnd().map_err(|e| e.to_string())?.0);
+    #[cfg(not(windows))]
+    let hwnd = None;
+    let mut controls = MediaControls::new(PlatformConfig { display_name: "Vanish Sound", dbus_name: "vanish_sound", hwnd })
         .map_err(|e| e.to_string())?;
     let handle = app.clone();
     controls
         .attach(move |e| {
+            // One play/pause button: the media keys on Linux.
+            let e = match e {
+                Event::Toggle if playing(&handle) => Event::Pause,
+                Event::Toggle => Event::Play,
+                e => e,
+            };
             if let Some(action) = action(&e) {
                 crate::ytm::on_media(&handle, &action);
             }
@@ -42,6 +52,12 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     app.manage(Smtc(Mutex::new((controls, None))));
     Ok(())
+}
+
+fn playing(app: &AppHandle) -> bool {
+    let Some(smtc) = app.try_state::<Smtc>() else { return false };
+    let guard = smtc.0.lock().unwrap_or_else(|e| e.into_inner());
+    guard.1.as_ref().is_some_and(|s| s.playing)
 }
 
 /// The same action names as the Android notification's buttons.
