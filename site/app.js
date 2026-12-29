@@ -1,36 +1,28 @@
 const REPO = "darkwzer232/Vanish-Music-AKA-Youtube-Music";
 const $ = (id) => document.getElementById(id);
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
-const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Windows with its animations off asks every page to stand still. That is the start, and one press sets the page moving.
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const memory = { get: () => { try { return localStorage.getItem("motion"); } catch { return null; } }, set: (v) => { try { localStorage.setItem("motion", v); } catch {} } };
+let calm = still && memory.get() !== "on";
 
-// Covers and tunes made for this page, with the three lights the player takes from each cover.
+// Eight songs from the playlist in the film, with the three lights of each cover and the song's id on YouTube.
+// Sound comes from YouTube's own player, which stays in view as its rules ask. Where a page may not reach YouTube
+// (a file on disk, a Claude artifact) tunes made for this page play instead, and the page says so.
 const SONGS = [
-  ["sun", "Midnight Telemetry", "Kaito Waves", [246, 104, 54], [191, 137, 64], [255, 73, 87]],
-  ["dune", "Velvet Horizon", "Nora Solis", [201, 54, 255], [129, 44, 255], [235, 88, 223]],
-  ["rain", "Neon Rain", "Sora & Vex", [22, 159, 211], [20, 84, 190], [255, 79, 139]],
-  ["pulse", "Silent Pulse", "Miroslav", [23, 168, 124], [12, 110, 120], [120, 226, 120]],
-  ["city", "Эхо ночного города", "Серебро и Неон", [121, 92, 255], [60, 75, 255], [232, 100, 188]],
-  ["drift", "Chromatic Drift", "Lumen District", [99, 59, 255], [58, 70, 255], [255, 60, 210]],
-  ["planet", "Тихий космос", "Перемотка", [117, 49, 255], [208, 127, 99], [235, 106, 138]],
-  ["aurora", "Aurora Synthesis", "Aether Nine", [44, 110, 255], [42, 160, 198], [60, 214, 120]],
+  ["sun", "Инсайд", "Первый RGN", [255, 69, 42], [150, 44, 32], [255, 128, 90], "_eqjthG0gbA"],
+  ["dune", "Багажник", "White Punk", [255, 24, 188], [140, 20, 120], [255, 130, 224], "ejhL8y-4Xc4"],
+  ["rain", "Lost Angeles", "FRIENDLY THUG 52 NGG", [74, 150, 184], [175, 142, 99], [176, 214, 226], "LeFBBE1RZZE"],
+  ["pulse", "Цезарь group", "ICEGERGERT", [109, 172, 64], [50, 110, 96], [196, 222, 120], "LyAaZs1K8aA"],
+  ["city", "Top Dawg", "ALBLAK 52", [203, 160, 72], [112, 84, 40], [246, 210, 130], "KLYPuaTSRRc"],
+  ["drift", "НАДО ЛИ", "4jaycard", [78, 126, 255], [52, 60, 196], [140, 172, 255], "2RfNlfVkkO8"],
+  ["planet", "PLAN A", "REEZY RITRATE", [240, 23, 185], [70, 100, 200], [115, 168, 232], "SRWhAlQF99I"],
+  ["aurora", "Безлимит", "HOODMISSION", [62, 112, 255], [34, 52, 150], [150, 190, 255], "quo_JKBA318"],
 ];
-const cover = (id) => (real ? `${REAL[id][6]}=w544-h544-l90-rj` : `img/cover-${id}.webp`);
-
-// Real songs. Nothing is copied: covers come from YouTube Music, sound from YouTube's own player, which stays in view
-// as its rules ask. Where a page may not reach YouTube (a file on disk, a Claude artifact) the songs above play instead.
-const REAL = {
-  sun: ["Инсайд", "Первый RGN", [255, 60, 40], [150, 60, 48], [255, 120, 84], "_eqjthG0gbA", "https://yt3.googleusercontent.com/yLc5Gc2a-43R-BfXGRxn3AXeSvlBfiik6KzucNRuYQtJiSg1iUGdNB2pN-gNQ8reU-Nv4270VF2T7aQZkA"],
-  dune: ["PLAN A", "REEZY RITRATE", [206, 30, 160], [74, 80, 170], [255, 70, 190], "SRWhAlQF99I", "https://yt3.googleusercontent.com/5gQrW4ba4jjnV5o4rDuDm1zx-5mLqcJ6eqt32Sm7XuuqUo26CPgamuqOogapMmhupcAv3Ud85i9crPsd"],
-  rain: ["остров", "SaintPrince 52", [86, 140, 200], [50, 84, 130], [170, 205, 240], "lDoT3A7lFD0", "https://yt3.googleusercontent.com/cI0b15tT0-erOBkIv8Z8IEfb7S3RM45vV14xpuyrIkFnqowtTQt3MRw7ZaYPOFAQ22JRjddQyZyxjPlo"],
-  pulse: ["Цезарь group", "ICEGERGERT", [96, 180, 70], [60, 120, 150], [190, 215, 120], "LyAaZs1K8aA", "https://yt3.googleusercontent.com/cm4KGQHWw4hXg_VqMuovv2XFxMi6YXQJgnylwFpp6NnO3OxYLGtjOOfnL6ouYNGHDelCcGATkhBKsuM"],
-  city: ["Безлимит", "HOODMISSION", [40, 80, 200], [30, 50, 140], [110, 150, 255], "quo_JKBA318", "https://yt3.googleusercontent.com/KfIqvLTc0q0XTzWkOhkFsPi42GFT9Br7TGs5bWT-6axLvjWTIo5U1iXfKHzm7mLfz0-3qivr6D4WGpBD"],
-  drift: ["Untill I Die", "$mokingaz", [232, 110, 100], [40, 150, 150], [255, 180, 140], "9rkOphYp_Tg", "https://yt3.googleusercontent.com/ozqxbWBoW3Om6rTLSFOl7kha5-mPCv0FSJQ8pOhbI2iQkmIRTd6fZiNyYLQSWMF7vYEmVMTUT1lqfjDq"],
-  planet: ["Не поздно?", "the Hony", [232, 140, 60], [130, 70, 40], [255, 190, 120], "fGa15b8rGnw", "https://yt3.googleusercontent.com/oda09ts_5cFPwPOHLe8N6G4-kH0MFWVBV-11lsTr7WftxLZZrnmitGFs0YomUGGPNmwd_plp8rWEacvy"],
-  aurora: ["Top Dawg", "ALBLAK 52", [205, 160, 50], [120, 90, 40], [245, 205, 110], "KLYPuaTSRRc", "https://yt3.googleusercontent.com/pxBAo9QwQjU8moguFQ-mI-0d9ANpZmJtaajHRZMXX8njBzPVbfDXsA4zRCqCtPJC6b6v5B_8My7WmFI"],
-};
-let real = false;
+const cover = (id) => `img/real-${id}.webp`;
 const BANDS = 8;
 const heard = Object.fromEntries(Object.entries(LEVELS).map(([k, v]) => [k, Uint8Array.from(atob(v), (c) => c.charCodeAt(0))]));
+let real = false;
 
 // ---------- the music ----------
 let song = 0, demo = 0, touched = false;
@@ -51,10 +43,10 @@ function openTube() {
   if (tube.player || document.getElementById("tube-api")) return;
   window.onYouTubeIframeAPIReady = () => {
     tube.player = new YT.Player("tube", {
-      width: "100%", height: "100%", host: "https://www.youtube-nocookie.com", videoId: REAL[SONGS[song][0]][5],
+      width: "100%", height: "100%", host: "https://www.youtube-nocookie.com", videoId: SONGS[song][6],
       playerVars: { autoplay: 1, playsinline: 1, rel: 0 },
       events: {
-        onReady: () => { tube.ready = true; tube.player.setVolume(80); if (touched) tube.player.loadVideoById(REAL[SONGS[song][0]][5]); },
+        onReady: () => { tube.ready = true; tube.player.setVolume(80); if (touched) tube.player.loadVideoById(SONGS[song][6]); },
         onStateChange: (e) => {
           tube.on = e.data === YT.PlayerState.PLAYING || (tube.want && e.data === YT.PlayerState.BUFFERING);
           if (tube.on) { tube.misses = 0; $("video").pause(); }
@@ -68,10 +60,27 @@ function openTube() {
   document.head.append(Object.assign(document.createElement("script"), { id: "tube-api", src: "https://www.youtube.com/iframe_api" }));
 }
 
+// The window shows the song that plays, in both themes.
+let skin = "glass";
+function dress() {
+  const id = SONGS[song][0];
+  for (const [img, theme] of [[$("win").firstElementChild, "dark"], [$("under"), skin]]) {
+    const next = `img/app/${theme}-${id}.webp`, load = new Image();
+    img.dataset.want = next;
+    load.onload = () => { if (img.dataset.want === next) img.src = next; };
+    load.src = next;
+  }
+  $("win").firstElementChild.alt = `Главная страница Vanish Sound, играет ${SONGS[song][1]}`;
+}
 function show() {
   const [id, title, artist] = SONGS[song];
   document.querySelectorAll("#fan button").forEach((b, i) => b.setAttribute("aria-pressed", i === song));
-  $("d-cover").src = cover(id); $("d-title").textContent = title; $("d-artist").textContent = artist;
+  $("d-cover").src = cover(id); $("d-title").textContent = title;
+  const origin = document.createElement("a");
+  Object.assign(origin, { href: `https://www.youtube.com/watch?v=${SONGS[song][6]}`, target: "_blank", rel: "noopener", textContent: "На YouTube" });
+  $("d-artist").replaceChildren(real ? artist : origin);
+  dress();
+  document.querySelectorAll("#slots button").forEach((b) => b.setAttribute("aria-pressed", +b.dataset.song === song));
   document.querySelectorAll(".phone").forEach((p) => {
     p.querySelector("img").src = cover(id); p.querySelector("h3").textContent = title;
   });
@@ -79,7 +88,7 @@ function show() {
 function choose(i, start = true) {
   song = (i + SONGS.length) % SONGS.length;
   if (!real) audio.src = `tunes/${SONGS[song][0]}.mp3`;
-  else if (tube.ready) { if (start) tube.player.loadVideoById(REAL[SONGS[song][0]][5]); else tube.player.cueVideoById(REAL[SONGS[song][0]][5]); }
+  else if (tube.ready) { if (start) tube.player.loadVideoById(SONGS[song][6]); else tube.player.cueVideoById(SONGS[song][6]); }
   demo = 0; burst = 1; tube.jump = null;
   toFront(song);
   show();
@@ -300,7 +309,13 @@ drop.addEventListener("pointermove", (e) => {
 const letGo = () => { d.held = false; d.tx = d.ty = 0; };
 drop.addEventListener("pointerup", letGo);
 drop.addEventListener("pointercancel", letGo);
-drop.addEventListener("click", () => { if (!d.moved) toggle(); d.moved = false; });
+drop.addEventListener("click", () => {
+  if (!d.moved) {
+    if (calm && memory.get() !== "off") { calm = false; setMotion(); } // "press play and the page comes alive"
+    toggle();
+  }
+  d.moved = false;
+});
 function float(dt, t) {
   const idle = calm || d.held ? 0 : 1, tx = d.tx + idle * Math.sin(t * .7) * 16, ty = d.ty + idle * Math.cos(t * .9) * 12;
   const pull = d.held ? 320 : 70, drag = d.held ? 26 : 8, h = dt / 2;
@@ -331,7 +346,19 @@ const aim = (e) => {
   g.tx = clamp((e.clientX - r.left - peek.offsetWidth / 2 + 20) / (r.width + 40 - peek.offsetWidth));
   g.ty = clamp((e.clientY - r.top - peek.offsetHeight / 2 + 20) / (r.height + 40 - peek.offsetHeight));
 };
-win.addEventListener("pointerdown", (e) => { win.setPointerCapture(e.pointerId); aim(e); });
+let press = null;
+win.addEventListener("pointerdown", (e) => { win.setPointerCapture(e.pointerId); press = [e.clientX, e.clientY]; if (e.pointerType === "mouse") aim(e); });
+// The songs and the play buttons in the picture work: a press without a drag is looked up on the 1600 x 900 shot.
+win.addEventListener("pointerup", (e) => {
+  if (!press || Math.hypot(e.clientX - press[0], e.clientY - press[1]) > 8) return;
+  const r = win.getBoundingClientRect(), k = Math.max(r.width / 1600, r.height / 900);
+  const x = (e.clientX - r.left - (r.width - 1600 * k) * .26) / k, y = (e.clientY - r.top) / k, column = Math.floor((x - 250) / 264);
+  if (y > 420 && y < 482 && column >= 0 && column < 5) choose(column);
+  else if (y > 495 && y < 560 && column >= 0 && column < 3) choose(5 + column);
+  else if (y > 625 && y < 805 && column >= 0 && column < 5) choose(column);
+  else if (Math.hypot(x - 800, y - 860) < 46 || (y > 295 && y < 345 && x > 1260 && x < 1370)) toggle();
+  else aim(e);
+});
 win.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" || win.hasPointerCapture(e.pointerId)) aim(e); });
 peek.addEventListener("keydown", (e) => {
   const step = { ArrowLeft: [-.1, 0], ArrowRight: [.1, 0], ArrowUp: [0, -.15], ArrowDown: [0, .15] }[e.key];
@@ -342,12 +369,26 @@ peek.addEventListener("keydown", (e) => {
 });
 document.querySelectorAll("[data-skin]").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll("[data-skin]").forEach((o) => o.setAttribute("aria-pressed", o === b));
-  under.src = `img/theme-${b.dataset.skin}.webp`;
+  skin = b.dataset.skin;
+  dress();
 }));
 
 // ---------- scrolling dives through the drop into the player ----------
-const stage = $("stage"), dive = $("dive"), ring = $("ring"), flying = !calm;
-stage.classList.toggle("fly", flying);
+const stage = $("stage"), dive = $("dive"), ring = $("ring"), mover = $("mover");
+let flying = false;
+function setMotion() {
+  flying = !calm;
+  stage.classList.toggle("fly", flying);
+  document.documentElement.classList.toggle("moving", flying);
+  mover.hidden = !still;
+  mover.textContent = calm ? "Включить движение" : "Без движения";
+}
+setMotion();
+mover.addEventListener("click", () => {
+  memory.set(calm ? "on" : "off");
+  if (!calm) { location.reload(); return; } // standing still again is simplest from a clean page
+  calm = false; intro = 0; setMotion();
+});
 let way = 0, box = null;
 const place = () => { box = { w: win.offsetWidth, h: win.offsetHeight, x: win.offsetLeft + win.offsetWidth / 2, y: win.offsetTop + win.offsetHeight / 2 }; };
 new ResizeObserver(place).observe($("pin"));
@@ -422,15 +463,21 @@ function scenes(dt) { // read every place first, then write
 
 // ---------- karaoke ----------
 const WORDS = ["Город мерцает в чужом окне", "Кто-то включил эту песню мне", "Свет по обоям бежит волной", "Ночь начинается, пой со мной", "Улицы дышат в такт фонарям", "Все огни загорелись нам", "Песня, с которой никто не спит"];
-const lines = WORDS.map((w) => { const p = document.createElement("p"); p.textContent = w; $("lines").append(p); return p; });
+const lines = WORDS.map((text) => {
+  const p = document.createElement("p"), parts = text.split(" ").map((w) => Object.assign(document.createElement("span"), { textContent: w }));
+  p.append(...parts.flatMap((w, i) => (i ? [" ", w] : [w])));
+  $("lines").append(p);
+  let from = 0;
+  return { p, words: parts.map((el) => { const w = { el, from, size: el.textContent.length / text.length, was: -1 }; from += (el.textContent.length + 1) / text.length; return w; }) };
+});
 let line = -1;
-function sing() {
-  const at = ((now() / 30) % 1) * lines.length, k = Math.floor(at);
-  if (k !== line) {
-    line = k;
-    lines.forEach((p, i) => { p.style.setProperty("--at", clamp(i - k, -2, 2)); p.style.setProperty("--p", i < k ? "100%" : "0%"); });
-  }
-  lines[k].style.setProperty("--p", `${clamp((at - k) * 1.2) * 100}%`);
+function sing() { // word after word, each from its left edge
+  const at = ((now() / 30) % 1) * lines.length, k = Math.floor(at), done = (at - k) * 1.2;
+  if (k !== line) { line = k; lines.forEach(({ p }, i) => p.style.setProperty("--at", clamp(i - k, -2, 2))); }
+  lines.forEach(({ words }, i) => words.forEach((w) => {
+    const v = Math.round((i < k ? 1 : i > k ? 0 : clamp((done - w.from) / w.size)) * 50) * 2;
+    if (v !== w.was) { w.was = v; w.el.style.setProperty("--p", `${v}%`); w.el.classList.toggle("lit", v > 0 && i === k); }
+  }));
 }
 
 // ---------- songs fly into the playlist ----------
@@ -450,8 +497,10 @@ function carry(from) {
   slots.forEach((li) => li.replaceChildren());
   PICK[from].forEach((n, i) => setTimeout(() => {
     if (mine !== run) return;
-    const [id, title, artist] = SONGS[n], row = document.createElement("div"), text = document.createElement("span"), small = document.createElement("small");
+    const [id, title, artist] = SONGS[n], row = document.createElement("button"), text = document.createElement("span"), small = document.createElement("small");
     small.textContent = artist; text.append(title, small);
+    row.type = "button"; row.dataset.song = n; row.setAttribute("aria-pressed", n === song); row.title = `Включить: ${title}`;
+    row.addEventListener("click", () => (n === song && touched ? toggle() : choose(n)));
     row.append(Object.assign(new Image(48, 48), { src: cover(id), alt: "" }), text);
     slots[i].append(row);
     const done = () => {
@@ -567,19 +616,15 @@ function frame(ms) {
   if (seen.lines) sing();
   if (seen.pair) together();
 }
+function words() {
+  $("rights").textContent = real ? "Песни играют в официальном плеере YouTube." : "Здесь сайту нельзя включить YouTube, поэтому звучат мелодии, сделанные для него. Оригиналы открываются по ссылке.";
+}
+words();
 show();
 requestAnimationFrame(frame);
 
 if (/^http/.test(location.protocol)) {
   const probe = new Image();
-  probe.onload = () => {
-    if (touched) return; // somebody is already listening
-    real = true;
-    SONGS.forEach((s) => s.splice(1, 5, ...REAL[s[0]].slice(0, 5)));
-    discs.forEach((b, i) => { b.firstElementChild.src = cover(SONGS[i][0]); b.setAttribute("aria-label", `${SONGS[i][1]}, ${SONGS[i][2]}`); });
-    $("rights").textContent = "Песни играют в официальном плеере YouTube, обложки приходят из YouTube Music. Права на них принадлежат их авторам.";
-    show();
-    if (run) carry(document.querySelector("[data-from][aria-pressed=true]").dataset.from);
-  };
-  probe.src = `${REAL.sun[6]}=w544-h544-l90-rj`;
+  probe.onload = () => { if (!touched) { real = true; words(); show(); } };
+  probe.src = `https://i.ytimg.com/vi/${SONGS[0][6]}/default.jpg`;
 }
