@@ -551,7 +551,10 @@
         } catch {}
       }
 
-      const currentTime = Number.isFinite(v.currentTime) ? v.currentTime : 0;
+      const at = Number.isFinite(v.currentTime) ? v.currentTime : 0;
+      // A song that waits for "play" is at the place it will start from, whatever the element says.
+      const waits = held && at < 1 && v.paused && held.videoId === window.__VANISH_EXPECTED_VID__;
+      const currentTime = waits ? held.startSec : at;
       const duration = Number.isFinite(v.duration) ? v.duration : 0;
       const pState = p && typeof p.getPlayerState === "function" ? p.getPlayerState() : -1;
       const isPlaying = !adSkipped && !v.paused && !v.ended && v.readyState >= 2;
@@ -591,7 +594,7 @@
       return {
         currentTime, duration, isPlaying, isBuffering, paused: Boolean(v.paused), ended, adSkipped, adsHit,
         videoId, hasEq: Boolean(g), liveSpectrum, mediaActions,
-        unavailable: !isPlaying && !adSkipped && currentTime === 0 && refused(),
+        unavailable: !isPlaying && !adSkipped && at === 0 && refused(),
         systemPause: Boolean(window.__VANISH_SYS_PAUSE__) && Boolean(v.paused),
       };
     },
