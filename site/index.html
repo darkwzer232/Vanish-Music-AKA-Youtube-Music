@@ -4,109 +4,109 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vanish Sound: YouTube Music без рекламы</title>
-<meta name="claude:search" content="Страница плеера Vanish Sound для YouTube Music. Можно выбрать обложку и увидеть, как плеер и вся страница меняют цвет, посмотреть ролик, сравнить темы и скачать программу для Windows, Android или Linux. Тёмная страница с крупными снимками приложения. Landing page for a music player app.">
+<meta name="claude:search" content="Живая страница плеера Vanish Sound для YouTube Music. Обложки кружат вокруг букв, стеклянная капля включает музыку, а при прокрутке взгляд ныряет сквозь неё внутрь плеера. Можно менять обложки, таскать стекло по темам, посмотреть караоке, перенос плейлистов и ролик и скачать программу для Windows, Android или Linux. Interactive liquid glass landing page for a music player.">
 <meta name="description" content="Бесплатный плеер YouTube Music для Windows, Android и Linux. Без рекламы, с темами, караоке, общей комнатой и переносом плейлистов из Spotify и SoundCloud.">
 <meta name="theme-color" content="#000000">
 <meta property="og:title" content="Vanish Sound">
-<meta property="og:description" content="Плеер, который светится цветом твоей песни. Бесплатно для Windows, Android и Linux.">
+<meta property="og:description" content="Нажми play, и страница оживёт. Плеер для Windows, Android и Linux.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://darkwzer232.github.io/Vanish-Music-AKA-Youtube-Music/img/poster.jpg">
 <link rel="icon" type="image/svg+xml" href="logo.svg">
-<link rel="preload" href="fonts/unbounded-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/unbounded-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="light" aria-hidden="true"></div>
+<canvas id="sea" aria-hidden="true"></canvas>
 
 <header>
-  <a class="brand" href="#top"><img src="logo.svg" alt="" width="38" height="38">Vanish Sound</a>
-  <nav aria-label="Разделы">
-    <a href="#film">Ролик</a>
-    <a href="#themes">Темы</a>
-    <a href="#import">Перенос</a>
-    <a href="#get">Скачать</a>
-  </nav>
+  <a class="brand" href="#top" aria-label="Vanish Sound, в начало"><img src="logo.svg" alt="" width="44" height="44"></a>
+  <a class="glass get-top" data-lens="14" href="#get">Скачать</a>
 </header>
 
 <main id="top">
-  <div class="hero">
-    <h1>Плеер светится цветом твоей песни</h1>
-    <p class="lead">Vanish Sound играет музыку с YouTube Music без рекламы. Бесплатно для Windows, Android и Linux.</p>
-    <div class="acts">
-      <a class="btn" id="main-get" href="#get">Скачать</a>
-      <a class="btn quiet" href="#film">Смотреть ролик</a>
+  <section class="stage" id="stage">
+    <div class="pin" id="pin">
+      <div class="hero" id="hero">
+        <h1 id="word" aria-label="Vanish Sound"><span aria-hidden="true">Vanish</span><span aria-hidden="true">Sound</span></h1>
+        <div class="orbit" id="fan" role="group" aria-label="Выбери песню"></div>
+    <button class="glass drop" id="drop" data-lens="58" type="button" aria-label="Включить музыку">
+      <svg viewBox="0 0 48 48" aria-hidden="true"><path class="i-play" d="M16 9.5v29a2 2 0 0 0 3 1.7l24-14.5a2 2 0 0 0 0-3.4L19 7.8a2 2 0 0 0-3 1.7z"/><path class="i-pause" d="M12 8h8v32h-8zM28 8h8v32h-8z"/></svg>
+    </button>
+        <p class="lead" id="lead">Нажми play, и страница оживёт. Так же светится плеер: YouTube Music без рекламы, бесплатно для Windows, Android и Linux.</p>
+      </div>
+      <div class="dive" id="dive">
+        <h2 id="dive-title">Потяни стекло: под&nbsp;ним другая тема</h2>
+        <div class="win" id="win">
+          <img src="img/theme-graphite.webp" width="1600" height="900" alt="Главная страница Vanish Sound в тёмной теме">
+          <div class="peek" id="peek" role="slider" tabindex="0" aria-label="Стекло над окном: стрелками влево и вправо" aria-valuemin="0" aria-valuemax="100" aria-valuenow="62"><div class="peek-in"><img id="under" src="img/theme-glass.webp" width="1600" height="900" alt="" draggable="false"></div></div>
+        </div>
+        <div class="glass pills" id="pills" data-lens="16" role="group" aria-label="Тема под стеклом">
+          <button type="button" data-skin="glass" aria-pressed="true">Жидкое стекло</button>
+          <button type="button" data-skin="hifi" aria-pressed="false">Хай-фай</button>
+          <button type="button" data-skin="material" aria-pressed="false">Material You</button>
+        </div>
+      </div>
+      <div class="ring" id="ring" aria-hidden="true"></div>
     </div>
-    <div class="player">
-      <img class="shot" id="song" src="img/song-sun.webp" width="1600" height="900" alt="Главная страница Vanish Sound: играет песня, фон окрашен в цвета её обложки" fetchpriority="high">
-      <fieldset class="covers" id="covers"><legend>Выбери обложку</legend></fieldset>
+  </section>
+
+  <section class="sing" id="sing">
+    <h2>Караоке</h2>
+    <div class="lines" id="lines" aria-hidden="true"></div>
+    <p class="note">Строка загорается вместе с песней, на компьютере и телефоне. Если для песни нашёлся текст.</p>
+  </section>
+
+  <section class="move" id="import">
+    <div class="from">
+      <h2 data-alive>Забери музыку с&nbsp;собой</h2>
+      <p class="note" id="move-note">Любимые песни и плейлисты любой длины. Нужен вход в Spotify.</p>
+      <div class="sources" role="group" aria-label="Откуда перенести">
+        <button class="glass" data-lens="16" data-from="spotify" type="button" aria-pressed="true">Spotify</button>
+        <button class="glass" data-lens="16" data-from="soundcloud" type="button" aria-pressed="false">SoundCloud</button>
+        <button class="glass" data-lens="16" data-from="link" type="button" aria-pressed="false">Ссылка</button>
+      </div>
     </div>
-  </div>
+    <div class="glass tray" id="tray" data-lens="30"><p class="tray-top"><b>Мой плейлист</b><span id="count" aria-live="polite">0 из 6</span></p><ol id="slots"></ol></div>
+  </section>
+
+  <section class="room" id="room">
+    <h2 data-alive>Перемотай у&nbsp;себя, и&nbsp;у&nbsp;друга тоже</h2>
+    <div class="pair" id="pair"></div>
+    <p class="note">Ты ведёшь комнату, друг слышит то же самое. Рядом есть чат.</p>
+  </section>
 
   <section class="film" id="film">
-    <h2>42 секунды, чтобы всё увидеть</h2>
-    <video controls playsinline preload="none" poster="img/poster.jpg" width="1920" height="1080" src="vanish-sound.mp4"></video>
-  </section>
-
-  <section class="themes" id="themes">
-    <div class="row">
-      <div>
-        <h2>Выглядит так, как хочешь ты</h2>
-        <p class="soft">Семь готовых тем, десять видов частиц, разные шрифты и цвета. Можно собрать свою тему и отправить её другу кодом.</p>
-      </div>
-      <fieldset class="pick" id="theme-pick" aria-label="Тема">
-        <label><input type="radio" name="theme" value="glass" checked><span>Жидкое стекло</span></label>
-        <label><input type="radio" name="theme" value="hifi"><span>Хай-фай</span></label>
-        <label><input type="radio" name="theme" value="material"><span>Material You</span></label>
-        <label><input type="radio" name="theme" value="notes"><span>Частицы</span></label>
-      </fieldset>
-    </div>
-    <img class="shot" id="theme" src="img/theme-glass.webp" width="1600" height="900" loading="lazy" alt="Vanish Sound в теме «Жидкое стекло»">
-  </section>
-
-  <section class="import" id="import">
-    <div>
-      <h2>Забери свои плейлисты с собой</h2>
-      <ul>
-        <li><h3>Spotify</h3><p class="soft">Любимые песни и плейлисты любой длины.</p></li>
-        <li><h3>SoundCloud</h3><p class="soft">Вставь ссылку на профиль: придут лайки и открытые плейлисты. Входить не нужно.</p></li>
-        <li><h3>YouTube, Apple Music, Deezer</h3><p class="soft">По ссылке на песню, альбом или плейлист.</p></li>
-      </ul>
-    </div>
-    <div class="crop"><img src="img/import.webp" width="1128" height="840" loading="lazy" alt="Перенос из Spotify: каждая песня рядом с найденной на YouTube Music"></div>
-  </section>
-
-  <section class="sing">
-    <div>
-      <h2>Включи караоке и пой</h2>
-      <p class="soft">Строка загорается вместе с песней. Работает на компьютере и телефоне, если для песни есть текст.</p>
-    </div>
-    <img src="img/karaoke.webp" width="1600" height="900" loading="lazy" alt="Караоке на весь экран: строка песни закрашивается по ходу музыки">
-  </section>
-
-  <section class="room">
-    <h2>Слушайте одну песню вдвоём</h2>
-    <p class="soft">Открой комнату и позови друга. Песня идёт у вас в одном месте, а рядом есть чат.</p>
-    <div class="duo">
-      <img class="shot" src="img/friends.webp" width="1600" height="900" loading="lazy" alt="Общая комната и чат с другом на компьютере">
-      <img class="phone" src="img/phone.webp" width="780" height="1688" loading="lazy" alt="Та же песня в Vanish Sound на телефоне">
-    </div>
+    <h2 data-alive>Весь плеер за 42 секунды</h2>
+    <div class="glass frame" id="frame" data-lens="26"><video id="video" controls playsinline preload="none" poster="img/poster.jpg" width="1920" height="1080" src="vanish-sound.mp4"></video></div>
   </section>
 
   <section class="get" id="get">
-    <h2>Скачай Vanish Sound</h2>
-    <p class="soft ver">Сейчас последняя версия: <span id="ver">2.0.22</span>. Дальше приложение обновляется само по кнопке.</p>
-    <div class="files">
-      <div class="file"><h3>Windows</h3><p class="soft">Windows 10 и 11. Если появится окно SmartScreen, нажми «Подробнее», потом «Выполнить в любом случае»: у установщика нет платной подписи Microsoft.</p><div class="btns"><a class="btn" data-file="-setup.exe">Скачать .exe</a></div></div>
-      <div class="file"><h3>Android</h3><p class="soft">Android 7 и новее. Телефон попросит разрешить установку из браузера.</p><div class="btns"><a class="btn" data-file=".apk">Скачать .apk</a></div></div>
-      <div class="file"><h3>Linux</h3><p class="soft">.deb для Ubuntu, Debian и Mint, AppImage для остальных систем.</p><div class="btns"><a class="btn" data-file=".deb">Скачать .deb</a><a class="btn quiet" data-file=".AppImage">Скачать AppImage</a></div></div>
+    <h2 data-alive>Скачай</h2>
+    <div class="rows" id="rows">
+      <div class="glass slab" id="slab" data-lens="34" aria-hidden="true"></div>
+      <div class="row" data-os="Windows"><h3>Windows</h3><p>Windows 10 и 11. Если появится SmartScreen, нажми «Подробнее» и «Выполнить в любом случае»: у установщика нет платной подписи Microsoft.</p><div><a class="solid" data-file="-setup.exe">Скачать .exe</a></div></div>
+      <div class="row" data-os="Android"><h3>Android</h3><p>Android 7 и новее. Телефон попросит разрешить установку из браузера.</p><div><a class="solid" data-file=".apk">Скачать .apk</a></div></div>
+      <div class="row" data-os="Linux"><h3>Linux</h3><p>.deb для Ubuntu, Debian и Mint. AppImage для остальных.</p><div><a class="solid" data-file=".deb">Скачать .deb</a><a class="solid" data-file=".AppImage">Скачать AppImage</a></div></div>
     </div>
+    <p class="note">Последняя версия: <span id="ver">2.0.22</span>. Дальше плеер обновляется по кнопке.</p>
   </section>
 </main>
 
 <footer>
-  <p>Vanish Sound сделан независимо и не связан с YouTube, Google, Spotify и SoundCloud. Песни на снимках придуманы. Права на песни и обложки в ролике принадлежат их авторам.</p>
+  <p>Vanish Sound сделан независимо и не связан с YouTube, Google, Spotify и SoundCloud. Музыка и песни на странице придуманы для неё. Права на песни и обложки в ролике принадлежат их авторам.</p>
   <a href="https://github.com/darkwzer232/Vanish-Music-AKA-Youtube-Music">Код на GitHub</a>
 </footer>
+
+<div class="glass dock" id="dock" data-lens="22" role="group" aria-label="Плеер">
+  <img id="d-cover" src="img/cover-sun.webp" alt="" width="48" height="48">
+  <p><b id="d-title">Midnight Telemetry</b><span id="d-artist">Kaito Waves</span></p>
+  <canvas id="d-bars" width="160" height="56" aria-hidden="true"></canvas>
+  <button type="button" id="d-play" aria-label="Включить музыку"><svg viewBox="0 0 48 48" aria-hidden="true"><path class="i-play" d="M16 9.5v29a2 2 0 0 0 3 1.7l24-14.5a2 2 0 0 0 0-3.4L19 7.8a2 2 0 0 0-3 1.7z"/><path class="i-pause" d="M12 8h8v32h-8zM28 8h8v32h-8z"/></svg></button>
+  <button type="button" id="d-next" aria-label="Следующая песня"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 10v28a2 2 0 0 0 3 1.7l20-14a2 2 0 0 0 0-3.4L11 8.3A2 2 0 0 0 8 10zM35 8h6v32h-6z"/></svg></button>
+</div>
+<noscript><style>.drop,.dock,.fan,.lines,.tray,.pair{display:none!important}</style></noscript>
+<script src="levels.js"></script>
+<script src="glass.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
