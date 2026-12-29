@@ -94,6 +94,7 @@ fn source(track: &Track) -> ImportedTrack {
         artist: track.artist.clone(),
         album: track.album.clone(),
         duration_sec: Some(track.duration_sec),
+        exact: None,
     }
 }
 

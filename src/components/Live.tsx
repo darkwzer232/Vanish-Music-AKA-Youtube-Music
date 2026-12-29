@@ -1,7 +1,9 @@
 // The pieces that move with the music. All of them draw from lib/pulse, outside React.
 import React, { useEffect, useRef } from "react";
+import { coverLights } from "../lib/colorExtract";
 import { BANDS } from "../lib/motion";
 import { HISTORY, HISTORY_STEP, onPulse, pokePulse, type Pulse } from "../lib/pulse";
+import { useAppStore } from "../store/useAppStore";
 
 /** Sizes a canvas to its box (sharpness capped: it is redrawn many times a second). */
 function useCanvas(draw: (ctx: CanvasRenderingContext2D, w: number, h: number, p: Pulse, el: HTMLCanvasElement) => void) {
@@ -218,6 +220,21 @@ export const LiveBars: React.FC<{ className?: string }> = ({ className = "" }) =
  *  transform and opacity change, so the graphics card does the work. */
 export const MusicField: React.FC = () => {
   const ref = useRef<HTMLDivElement | null>(null);
+  // The cover's own colours; a fixed accent colours the light instead.
+  const cover = useAppStore((s) => (s.settings.accentMode === "custom" ? null : (s.playback.track?.thumbnail ?? null)));
+  useEffect(() => {
+    let gone = false;
+    const paint = (lights: number[][] | null) =>
+      [0, 1, 2].forEach((i) => {
+        if (lights) ref.current?.style.setProperty(`--light-${i + 1}`, lights[i].join(" "));
+        else ref.current?.style.removeProperty(`--light-${i + 1}`);
+      });
+    if (!cover) paint(null);
+    else void coverLights(cover).then((lights) => !gone && paint(lights));
+    return () => {
+      gone = true;
+    };
+  }, [cover]);
   useEffect(
     () =>
       onPulse((p) => {
@@ -226,9 +243,9 @@ export const MusicField: React.FC = () => {
         const level = [p.bass, (p.bands[4] + p.bands[5] + p.bands[6]) / 3, (p.bands[8] + p.bands[9] + p.bands[10]) / 3];
         for (let i = 0; i < 3; i++) {
           const el = lights[i] as HTMLElement;
-          const drift = Math.sin(p.time * (0.21 + i * 0.07) + i * 2.1) * 7;
-          el.style.transform = `translate3d(${drift.toFixed(2)}%, 0, 0) scale(${(1 + level[i] * 0.16).toFixed(3)}, ${(0.62 + level[i] * 0.62).toFixed(3)})`;
-          el.style.opacity = (0.5 + level[i] * 0.5).toFixed(3);
+          const drift = Math.sin(p.time * (0.21 + i * 0.07) + i * 2.1) * 12;
+          el.style.transform = `translate3d(${drift.toFixed(2)}%, 0, 0) scale(${(1 + level[i] * 0.3).toFixed(3)}, ${(0.62 + level[i] * 0.62).toFixed(3)})`;
+          el.style.opacity = (0.4 + level[i] * 0.6).toFixed(3);
         }
       }, "ambient"),
     []

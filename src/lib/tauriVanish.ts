@@ -626,8 +626,10 @@ function createApi(): VanishApi {
     importSpotifyRedirectUri: () => invoke<string>("import_spotify_redirect_uri"),
     importConnect: (service, clientId) => result(invoke("import_connect", { service, clientId: clientId ?? null })),
     importDisconnect: (service) => result(invoke("import_disconnect", { service })),
-    importLoadLink: (url) => result(invoke("import_load_link", { url: String(url || "") })),
+    importLoadLink: async (url) =>
+      result(invoke("import_load_link", { url: String(url || ""), language: (await readSettings()).language })),
     importLoadAccount: (service) => result(invoke("import_load_account", { service })),
+    importOpenSpotify: () => result(invoke("import_open_spotify")),
     importLoadText: (text, name) => result(invoke("import_load_text", { text: String(text || ""), name: name ?? null })),
     importPickFiles: () => result(pickImportFiles()),
     async importMatch(jobId, collections) {

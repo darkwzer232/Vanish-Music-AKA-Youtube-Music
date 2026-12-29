@@ -409,6 +409,7 @@ pub(super) fn mk_str(title: &str, artist: &str, album: Option<&str>, dur: Option
         artist: artist.trim().to_string(),
         album: album.map(str::trim).filter(|a| !a.is_empty()).map(str::to_string),
         duration_sec: dur.filter(|d| d.is_finite() && *d > 0.0).map(|d| d.round() as u32),
+        exact: None,
     })
 }
 

@@ -26,6 +26,7 @@ import { ImportView } from "./components/views/ImportView";
 import { FriendsView } from "./components/views/FriendsView";
 import { SocialBoot } from "./social/SocialBoot";
 import { FxBackdrop } from "./components/FxBackdrop";
+import { receiveExports } from "./lib/importInbox";
 import { KaraokeMode } from "./components/KaraokeMode";
 
 // The phone UI is its own tree (and its own CSS chunk), loaded only on Android.
@@ -78,6 +79,7 @@ const DesktopApp: React.FC = () => {
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+  useEffect(receiveExports, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

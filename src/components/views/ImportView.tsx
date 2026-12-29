@@ -17,6 +17,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { importApi } from "../../lib/importBridge";
 import { formatTime, plural } from "../../lib/format";
 import { useKept } from "../../lib/kept";
+import { addCollections } from "../../lib/importInbox";
 import type {
   ImportAccountStatus,
   ImportedCollection,
@@ -26,6 +27,7 @@ import type {
 } from "../../types/import";
 import type { Track } from "../../types/music";
 import { say } from "../../i18n/say";
+import { isMobile } from "../../lib/platform";
 
 type SourceTab = "link" | "file" | "account";
 type Service = keyof ImportAccountStatus;
@@ -35,6 +37,9 @@ const serviceLabel = (): Record<ImportedCollection["service"], string> => ({
   spotify: "Spotify",
   yandex: say("Яндекс Музыка", "Yandex Music"),
   soundcloud: "SoundCloud",
+  youtube: "YouTube",
+  apple: "Apple Music",
+  deezer: "Deezer",
   file: say("Файл", "File"),
 });
 
@@ -72,6 +77,13 @@ export const ImportView: React.FC = () => {
   const [likesToFavorites, setLikesToFavorites] = useKept("import.likesToFavorites", true);
   const [openCol, setOpenCol] = useKept<number | null>("import.openCol", null);
   const [savedCount, setSavedCount] = useKept("import.savedCount", 0);
+  const [arrived, setArrived] = useKept("import.arrived", 0);
+  const listRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!arrived || !listRef.current) return;
+    listRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+    setArrived(0);
+  }, [arrived, setArrived]);
 
   useEffect(() => {
     void importApi.accountStatus().then((r) => r.ok && setAccounts(r.data));
@@ -86,19 +98,6 @@ export const ImportView: React.FC = () => {
     };
   }, []);
 
-  const addCollections = useCallback((cols: ImportedCollection[]) => {
-    if (!cols.length) return;
-    setCollections((prev) => {
-      const byId = new Map(prev.map((c) => [c.id, c]));
-      for (const c of cols) byId.set(c.id, c);
-      return [...byId.values()];
-    });
-    setSelectedCols((prev) => {
-      const next = new Set(prev);
-      for (const c of cols) next.add(c.id);
-      return next;
-    });
-  }, []);
 
   const run = useCallback(
     async <T,>(label: string, fn: () => Promise<{ ok: true; data: T } | { ok: false; error: string }>) => {
@@ -129,6 +128,10 @@ export const ImportView: React.FC = () => {
       addCollections(cols);
       setLink("");
     }
+  };
+
+  const openSpotify = async () => {
+    await run("open-spotify", () => importApi.openSpotify());
   };
 
   const loadPasted = async () => {
@@ -245,7 +248,7 @@ export const ImportView: React.FC = () => {
       <header className="import-head">
         <h1 className="greeting-title">{say("Перенос музыки", "Bring your music")}</h1>
         <p className="import-lead">
-          {say("Лайки и плейлисты из Spotify, Яндекс Музыки и SoundCloud. Каждую песню я найду на YouTube Music и сохраню в медиатеку Vanish.", "Likes and playlists from Spotify, Yandex Music and SoundCloud. Every song is looked up on YouTube Music and saved to your Vanish library.")}
+          {say("Плейлисты и альбомы из Spotify, YouTube, Apple Music, Deezer, Яндекс Музыки и SoundCloud. Каждую песню я найду на YouTube Music и сохраню в медиатеку Vanish.", "Playlists and albums from Spotify, YouTube, Apple Music, Deezer, Yandex Music and SoundCloud. Every song is looked up on YouTube Music and saved to your Vanish library.")}
         </p>
       </header>
 
@@ -306,7 +309,7 @@ export const ImportView: React.FC = () => {
                 >
                   <input
                     className="field-input import-grow"
-                    placeholder="https://open.spotify.com/playlist/…  ·  music.yandex.ru/…  ·  soundcloud.com/…/sets/…"
+                    placeholder={say("Вставьте ссылку из любого сервиса, можно несколько сразу", "Paste a link from any service, several at once is fine")}
                     value={link}
                     onChange={(e) => setLink(e.target.value)}
                     aria-label={say("Ссылка на плейлист или альбом", "Link to a playlist or album")}
@@ -317,13 +320,16 @@ export const ImportView: React.FC = () => {
                 </form>
                 <ul className="import-hints">
                   <li>
-                    <b>Spotify</b> {say("— плейлист, альбом или трек. Без входа видны первые 100 песен плейлиста.", "— a playlist, an album or a song. Without signing in only the first 100 songs of a playlist are visible.")}
+                    <b>Spotify</b> {say("— плейлист, альбом или трек. По ссылке видны только первые 100 песен. Целиком свои плейлисты берите во вкладке «Аккаунт».", "— a playlist, an album or a song. A link shows only the first 100 songs. Take your own playlists whole under “Account”.")}
+                  </li>
+                  <li>
+                    <b>YouTube, Apple Music, Deezer</b> {say("— плейлист, альбом или песня.", "— a playlist, an album or a song.")}
                   </li>
                   <li>
                     <b>{say("Яндекс Музыка", "Yandex Music")}</b> {say("— публичный плейлист или альбом.", "— a public playlist or an album.")}
                   </li>
                   <li>
-                    <b>SoundCloud</b> {say("— трек или публичный сет (плейлист).", "— a song or a public set (playlist).")}
+                    <b>SoundCloud</b> {say("— трек, плейлист или ссылка на свой профиль: сразу приедут лайки и все плейлисты, без входа.", "— a song, a playlist or the link to your profile: your likes and all playlists come at once, no sign-in.")}
                   </li>
                 </ul>
               </>
@@ -374,16 +380,19 @@ export const ImportView: React.FC = () => {
                   onConnect={connect}
                   onDisconnect={disconnect}
                   onLoad={loadAccount}
+                  pick={openSpotify}
                   extra={
                     !accounts.spotify && (
                       <div className="import-spotify-setup">
                         <p className="setting-desc">
-                          {say("Откроется ваш Chrome или Edge с чистым окном — войдите любым способом (почта, Google, Apple). Окно закроется само, импортируются «Любимые треки» и плейлисты.", "Your Chrome or Edge opens with a clean window: sign in any way (email, Google, Apple). It closes by itself, then your Liked Songs and playlists are imported.")}
+                          {isMobile
+                            ? say("В браузере откроется Exportify. Войдите в Spotify, нажмите Export у нужных плейлистов, вернитесь сюда и выберите файлы CSV во вкладке «Файл или список».", "Exportify opens in the browser. Sign in to Spotify, press Export next to the playlists you want, come back and choose the CSV files under “File or list”.")
+                            : say("Откроется окно Exportify. Нажмите Get Started, войдите в Spotify и нажмите Export у нужных плейлистов: они сразу появятся здесь, целиком и вместе с любимыми песнями. Export All берёт всё сразу.", "The Exportify window opens. Press Get Started, sign in to Spotify and press Export next to the playlists you want: they appear here at once, complete, your liked songs too. Export All takes everything.")}
                         </p>
                         <details className="import-advanced">
                           <summary>{say("Свой Client ID разработчика (необязательно)", "Your own developer Client ID (optional)")}</summary>
                           <p className="setting-desc">
-                            {say("Если вход через браузер не сработал: создайте приложение на developer.spotify.com, добавьте Redirect URI", "If signing in through the browser does not work: create an app at developer.spotify.com, add the Redirect URI")} <code>{redirectUri}</code> {say("и вставьте Client ID — тогда используется официальный вход Spotify.", "and paste its Client ID: Spotify's official sign-in is then used.")}
+                            {say("Другой способ: создайте приложение на developer.spotify.com, добавьте Redirect URI", "Another way: create an app at developer.spotify.com, add the Redirect URI")} <code>{redirectUri}</code> {say("и вставьте Client ID — тогда используется официальный вход Spotify.", "and paste its Client ID: Spotify's official sign-in is then used.")}
                           </p>
                           <input
                             className="field-input"
@@ -393,6 +402,13 @@ export const ImportView: React.FC = () => {
                             aria-label="Spotify Client ID"
                             spellCheck={false}
                           />
+                          <button
+                            className="btn-ghost"
+                            onClick={() => void connect("spotify")}
+                            disabled={busy !== null || !/^[a-f0-9]{32}$/i.test(spotifyClientId.trim())}
+                          >
+                            {busy === "connect-spotify" ? <Loader2 size={14} className="spin" /> : null} {say("Войти с этим Client ID", "Sign in with this Client ID")}
+                          </button>
                         </details>
                       </div>
                     )
@@ -412,6 +428,20 @@ export const ImportView: React.FC = () => {
                     )
                   }
                 />
+                <div className="import-service soundcloud">
+                  <div className="import-row import-between">
+                    <span className="import-service-name">
+                      <span className="status-dot" />
+                      SoundCloud
+                    </span>
+                    <button className="btn-primary" onClick={() => setSourceTab("link")} disabled={busy !== null}>
+                      {say("Вставить ссылку на профиль", "Paste your profile link")}
+                    </button>
+                  </div>
+                  <p className="setting-desc">
+                    {say("Вход не нужен: по ссылке вида soundcloud.com/ваше-имя приедут лайки и открытые плейлисты.", "No sign-in needed: a link like soundcloud.com/your-name brings your likes and public playlists.")}
+                  </p>
+                </div>
                 {stage && (
                   <p className="import-stage">
                     <Loader2 size={13} className="spin" /> {stage}
@@ -422,7 +452,7 @@ export const ImportView: React.FC = () => {
           </section>
 
           {collections.length > 0 && (
-            <section className="import-card">
+            <section className="import-card" ref={listRef}>
               <div className="import-row import-between">
                 <h2 className="settings-group-title">{say("Что переносим", "What to bring")}</h2>
                 <span className="setting-desc">
@@ -640,10 +670,12 @@ const ServiceCard: React.FC<{
   busy: string | null;
   extra?: React.ReactNode;
   connectDisabled?: boolean;
+  /** Opens a window to choose playlists in, in place of the sign-in. */
+  pick?: () => void;
   onConnect: (s: Service) => void;
   onDisconnect: (s: Service) => void;
   onLoad: (s: Service) => void;
-}> = ({ name, service, connected, busy, extra, connectDisabled, onConnect, onDisconnect, onLoad }) => (
+}> = ({ name, service, connected, busy, extra, connectDisabled, pick, onConnect, onDisconnect, onLoad }) => (
   <div className={`import-service ${service}`}>
     <div className="import-row import-between">
       <span className="import-service-name">
@@ -659,6 +691,17 @@ const ServiceCard: React.FC<{
             <button className="btn-ghost" onClick={() => onDisconnect(service)} disabled={busy !== null}>
               {say("Выйти", "Sign out")}
             </button>
+          </>
+        ) : pick ? (
+          <>
+            <button className="btn-primary" onClick={pick} disabled={busy !== null}>
+              {say("Выбрать плейлисты", "Choose playlists")}
+            </button>
+            {!isMobile && (
+              <button className="btn-ghost" onClick={() => onDisconnect(service)} disabled={busy !== null}>
+                {say("Забыть вход", "Forget sign-in")}
+              </button>
+            )}
           </>
         ) : (
           <button className="btn-ghost" onClick={() => onConnect(service)} disabled={busy !== null || connectDisabled}>

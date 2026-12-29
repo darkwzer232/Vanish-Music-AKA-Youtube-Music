@@ -1,7 +1,7 @@
 import type { Track } from "./music";
 
 /** Where an imported list came from. */
-export type ImportService = "spotify" | "yandex" | "soundcloud" | "file";
+export type ImportService = "spotify" | "youtube" | "apple" | "deezer" | "yandex" | "soundcloud" | "file";
 
 /** A song as described by another service, before it is found on YouTube Music. */
 export interface ImportedTrack {
@@ -9,6 +9,8 @@ export interface ImportedTrack {
   artist: string;
   album?: string | null;
   durationSec?: number | null;
+  /** The song itself, when the list came from YouTube. */
+  exact?: Track | null;
 }
 
 /** One list that can be imported: liked songs or a playlist/album. */

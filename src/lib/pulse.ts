@@ -40,7 +40,7 @@ const target = new Float32Array(BANDS);
 const listeners = new Map<Listener, Weight>();
 
 let leveler = new Leveler();
-let timer = 0;
+let timer: (() => void) | null = null;
 let last = 0;
 let askedAt = 0;
 let answeredAt = 0;
@@ -59,10 +59,23 @@ function sounding(): boolean {
   return s.isPlaying && !s.isBuffering && !useAppStore.getState().karaokeOpen && mode() !== "off";
 }
 
-/** Another window in front (a game, for example): half the rate is plenty. */
-function frameMs(): number {
-  if (!document.hasFocus()) return 66;
-  return isMobile || mode() === "calm" ? 50 : 33;
+/** Calls once `every` ms have passed, together with the screen's own frame: a plain timer drifts
+ *  against the screen, and movement drawn by it stutters. Returns the way to cancel. */
+export function nextFrame(draw: () => void, every: number): () => void {
+  const from = performance.now();
+  let id = 0;
+  const tick = () => {
+    if (performance.now() - from >= every - 2) draw();
+    else id = requestAnimationFrame(tick);
+  };
+  id = requestAnimationFrame(tick);
+  return () => cancelAnimationFrame(id);
+}
+
+/** Full speed (60 to 72 frames) in front; less on phones, in the calm mode and behind another window. */
+export function frameMs(calm = mode() === "calm"): number {
+  if (!document.hasFocus()) return 33;
+  return isMobile || calm ? 33 : 12;
 }
 
 function ask(now: number) {
@@ -84,7 +97,7 @@ function ask(now: number) {
 }
 
 function step() {
-  timer = 0;
+  timer = null;
   if (document.hidden || listeners.size === 0) return;
   const now = performance.now();
   const dt = Math.min(200, now - last);
@@ -131,7 +144,7 @@ function step() {
     if (!calm || weight === "accent" || once) draw(pulse);
   });
   once = false;
-  if (moving) timer = window.setTimeout(step, frameMs());
+  if (moving) timer = nextFrame(step, frameMs());
 }
 
 /** Draw now: the music started, a seek moved the line, or a size changed. */
@@ -139,7 +152,7 @@ export function pokePulse() {
   if (timer || document.hidden || listeners.size === 0) return;
   once = true;
   last = performance.now() - 16;
-  timer = window.setTimeout(step, 0);
+  timer = nextFrame(step, 0);
 }
 
 let wired = false;

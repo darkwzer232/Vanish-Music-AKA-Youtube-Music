@@ -173,7 +173,7 @@ button {
 .music-field {
   position: absolute;
   inset: auto 0 var(--field-floor, var(--player-h)) 0;
-  height: 72vh;
+  height: 88vh;
   opacity: var(--field-strength, 0.62);
   pointer-events: none;
 }
@@ -192,19 +192,19 @@ button {
 
 .music-field i:nth-child(1) {
   left: -16%;
-  --lobe: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.42);
+  --lobe: rgb(var(--light-1, var(--accent-r) var(--accent-g) var(--accent-b)) / 0.75);
 }
 .music-field i:nth-child(2) {
   left: 18%;
-  --lobe: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.24);
+  --lobe: rgb(var(--light-2, var(--accent-r) var(--accent-g) var(--accent-b)) / 0.55);
 }
 .music-field i:nth-child(3) {
   left: 48%;
-  --lobe: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.3);
+  --lobe: rgb(var(--light-3, var(--accent-r) var(--accent-g) var(--accent-b)) / 0.65);
 }
 
 [data-theme="midnight-black"] {
-  --field-strength: 0.42;
+  --field-strength: 0.6;
 }
 
 [data-theme="alabaster-light"] {
@@ -3010,8 +3010,8 @@ html[data-still] *::after {
 }
 
 .music-field {
-  opacity: min(1, var(--glow, 1));
-  filter: brightness(max(1, var(--glow, 1)));
+  opacity: min(1, var(--field-strength, 0.62) * var(--music-light, 1));
+  filter: brightness(max(1, var(--music-light, 1)));
 }
 
 .fx-options {

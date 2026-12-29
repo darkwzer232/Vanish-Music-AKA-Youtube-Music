@@ -1,12 +1,15 @@
 //! Import songs from Spotify / Yandex Music / files into the library.
 //! Port of electron/importIpc.ts. Flow: load collections -> match on YouTube Music (progress
 //! events) -> the UI saves the chosen results into its library.
+//! YouTube, Apple Music and Deezer: public lists by link (links.rs).
 //! SoundCloud: public tracks and sets by link, from the data their pages are rendered with (no
 //! sign-in). Spotify sign-in needs a developer Client ID (Spotify's rule for third-party apps).
 
 pub mod matcher;
 mod parsers;
 mod sources;
+mod links;
+mod exportify;
 pub(crate) mod tokens;
 #[cfg(test)]
 mod tests;
@@ -31,6 +34,9 @@ pub struct ImportedTrack {
     pub album: Option<String>,
     #[serde(default)]
     pub duration_sec: Option<u32>,
+    /// The song itself, when the list came from YouTube: nothing to look for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact: Option<Track>,
 }
 
 /// One list that can be imported: liked songs or a playlist/album.
@@ -201,7 +207,11 @@ pub async fn import_disconnect(app: AppHandle, service: String) -> Result<Accoun
 fn disconnect(app: &AppHandle, service: &str) -> Result<AccountStatus, String> {
     let mut t = tokens::read(app);
     match service {
-        "spotify" => t.spotify = None,
+        "spotify" => {
+            t.spotify = None;
+            #[cfg(desktop)]
+            exportify::forget(app);
+        }
         "yandex" => {
             t.yandex = None;
             sources::forget_yandex_login(app);
@@ -213,8 +223,8 @@ fn disconnect(app: &AppHandle, service: &str) -> Result<AccountStatus, String> {
 }
 
 #[tauri::command]
-pub async fn import_load_link(app: AppHandle, url: String) -> Result<Vec<ImportedCollection>, String> {
-    sources::load_from_link(&app, &url).await
+pub async fn import_load_link(app: AppHandle, url: String, language: Option<String>) -> Result<Vec<ImportedCollection>, String> {
+    sources::load_from_links(&app, &url, language.as_deref().unwrap_or("ru")).await
 }
 
 #[tauri::command]
@@ -224,6 +234,18 @@ pub async fn import_load_account(app: AppHandle, service: String) -> Result<Vec<
         "yandex" => sources::load_yandex_account(&app, stage(&app)).await,
         "soundcloud" => Err(sources::SOUNDCLOUD_NOT_YET.into()),
         _ => Err("Неизвестный сервис".into()),
+    }
+}
+
+/// The window where the user picks Spotify playlists; they come as `import-collections` events.
+#[tauri::command]
+pub async fn import_open_spotify(app: AppHandle) -> Result<(), String> {
+    #[cfg(desktop)]
+    return exportify::open(&app);
+    #[cfg(mobile)]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        app.opener().open_url("https://exportify.net", None::<&str>).map_err(|e| e.to_string())
     }
 }
 

@@ -2,9 +2,8 @@ import { useEffect, useMemo, useRef } from "react";
 import { isMobile } from "../lib/platform";
 import { motionMode } from "../lib/motion";
 import { cleanParticles, RAINBOW, sprite, Swarm } from "../lib/particles";
-import { onPulse } from "../lib/pulse";
+import { frameMs, nextFrame, onPulse } from "../lib/pulse";
 import { useAppStore } from "../store/useAppStore";
-import { useProgressStore } from "../store/useProgressStore";
 
 /**
  * Snow, stars, notes… drawn by a timer of its own, so that they also move while the music is
@@ -53,7 +52,7 @@ function Field({ place, settings, calm }: { place: string; settings: ReturnType<
     const el = ref.current;
     const ctx = el?.getContext("2d");
     if (!el || !ctx) return;
-    let timer = 0;
+    let stop: (() => void) | null = null;
     let last = performance.now();
     let energy = 0;
     let bass = 0;
@@ -72,7 +71,7 @@ function Field({ place, settings, calm }: { place: string; settings: ReturnType<
         })
       : undefined;
     const frame = () => {
-      timer = 0;
+      stop = null;
       if (document.hidden) return;
       const now = performance.now();
       const dt = Math.min(0.1, (now - last) / 1000) * (calm ? 0.5 : 1);
@@ -80,18 +79,17 @@ function Field({ place, settings, calm }: { place: string; settings: ReturnType<
       swarm.current?.step(dt, energy, bass);
       ctx.clearRect(0, 0, el.width, el.height);
       swarm.current?.draw(ctx, sprites.current, scale);
-      const busy = document.hasFocus() && !calm;
-      timer = window.setTimeout(frame, busy ? (useProgressStore.getState().isPlaying ? 33 : 42) : 66);
+      stop = nextFrame(frame, frameMs(calm));
     };
     const wake = () => {
-      if (timer || document.hidden) return;
+      if (stop || document.hidden) return;
       last = performance.now();
-      timer = window.setTimeout(frame, 0);
+      stop = nextFrame(frame, 0);
     };
     wake();
     document.addEventListener("visibilitychange", wake);
     return () => {
-      window.clearTimeout(timer);
+      stop?.();
       document.removeEventListener("visibilitychange", wake);
       size.disconnect();
       off?.();

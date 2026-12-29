@@ -66,6 +66,7 @@
     "allow-import-load-link",
     "allow-import-load-account",
     "allow-import-load-text",
+    "allow-import-open-spotify",
     "allow-import-match",
     "allow-import-cancel"
   ]

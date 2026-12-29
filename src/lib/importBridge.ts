@@ -16,7 +16,7 @@ import { api } from "./bridge";
  */
 
 type Listener<T> = (payload: T) => void;
-const previewListeners = { progress: new Set<Listener<ImportJobProgress>>(), stage: new Set<Listener<string>>() };
+const previewListeners = { progress: new Set<Listener<ImportJobProgress>>(), stage: new Set<Listener<string>>(), collections: new Set<Listener<ImportedCollection[]>>() };
 const previewCancelled = new Set<string>();
 let previewAccounts: ImportAccountStatus = { spotify: false, yandex: false, soundcloud: false };
 
@@ -51,6 +51,19 @@ export const importApi = {
     return () => previewListeners.stage.delete(cb);
   },
 
+  /** Playlists taken in the Spotify window. */
+  onCollections(cb: Listener<ImportedCollection[]>): () => void {
+    if (window.vanish) return window.vanish.on("import-collections", cb);
+    previewListeners.collections.add(cb);
+    return () => previewListeners.collections.delete(cb);
+  },
+
+  async openSpotify(): Promise<ImportResult<null>> {
+    if (window.vanish) return window.vanish.importOpenSpotify();
+    setTimeout(() => previewListeners.collections.forEach((cb) => cb([PREVIEW_COLLECTION("Spotify mix", "spotify", "playlist")])), 600);
+    return ok(null);
+  },
+
   async accountStatus(): Promise<ImportResult<ImportAccountStatus>> {
     if (window.vanish) return window.vanish.importAccountStatus();
     return ok({ ...previewAccounts });
@@ -81,7 +94,7 @@ export const importApi = {
     if (/spotify/.test(url)) return ok([PREVIEW_COLLECTION("Chill Mix", "spotify", "playlist")]);
     if (/yandex/.test(url)) return ok([PREVIEW_COLLECTION("Плейлист дня", "yandex", "playlist")]);
     if (/soundcloud/.test(url)) return ok([PREVIEW_COLLECTION("Late night set", "soundcloud", "playlist")]);
-    return { ok: false, error: "Поддерживаются ссылки Spotify, Яндекс Музыки и SoundCloud" };
+    return { ok: false, error: "Поддерживаются ссылки Spotify, YouTube, Apple Music, Deezer, Яндекс Музыки и SoundCloud" };
   },
 
   async loadAccount(service: keyof ImportAccountStatus): Promise<ImportResult<ImportedCollection[]>> {

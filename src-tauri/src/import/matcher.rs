@@ -19,7 +19,7 @@ const VERSION_MARKERS: [&str; 14] = [
 ];
 
 /// Noise that differs between services for the same recording.
-static NOISE: LazyLock<[Regex; 6]> = LazyLock::new(|| {
+static NOISE: LazyLock<[Regex; 7]> = LazyLock::new(|| {
     [
         r"(?i)\((?:official|lyric|lyrics|audio|video|music video|visualizer|hd|hq|4k|explicit|clean)[^)]*\)",
         r"(?i)\[(?:official|lyric|lyrics|audio|video|music video|visualizer|hd|hq|4k|explicit|clean)[^\]]*\]",
@@ -27,9 +27,12 @@ static NOISE: LazyLock<[Regex; 6]> = LazyLock::new(|| {
         r"(?i)\s-\s(?:[0-9]{4}\s+)?remaster(?:ed)?(?:\s+[0-9]{4})?(?:\s+version)?$",
         r"(?i)[(\[](?:feat|ft|featuring|при уч|при участии)\.?\s[^)\]]*[)\]]",
         r"(?i)\s(?:feat|ft|featuring)\.?\s.*$",
+        r"(?i)[(\[]\s*prod(?:uced)?\b[^)\]]*[)\]]",
     ]
     .map(|p| Regex::new(p).expect(p))
 });
+/// "Artist - Title" with any dash; a dash inside a word ("T-Fest") does not count.
+static DASH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+[-–—]+\s*|[-–—]+\s+|\s*[–—]\s*").expect("dash"));
 static NON_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\p{L}\p{N}]+").expect("non-word"));
 static ARTIST_SPLIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\s*(?:,|&|\band\b|\bx\b|\bfeat\.?|\bft\.?|\bfeaturing\b|;|/|\bи\b)\s*").expect("artist split")
@@ -139,9 +142,30 @@ pub fn duration_score(source: Option<u32>, candidate: u32) -> f64 {
     }
 }
 
+/// Uploads name the uploader as the artist and the real one in the title: "Artist - Title", at
+/// times the other way round. Every way to read the pair, as (title, artist); as given first.
+pub fn readings<'a>(title: &'a str, artist: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut out = vec![(title, artist)];
+    if let Some(m) = DASH.find(title) {
+        let (a, b) = (title[..m.start()].trim(), title[m.end()..].trim());
+        if !normalize(a).is_empty() && !normalize(b).is_empty() {
+            out.extend([(b, a), (a, b)]);
+        }
+    }
+    out
+}
+
 pub fn score_candidate(source: &ImportedTrack, cand: &Track) -> f64 {
-    let title = title_similarity(&source.title, &cand.title);
-    let artist = artist_similarity(&source.artist, &cand.artist);
+    let theirs = readings(&cand.title, &cand.artist);
+    readings(&source.title, &source.artist)
+        .iter()
+        .flat_map(|s| theirs.iter().map(move |c| score_reading(source, *s, cand, *c)))
+        .fold(0.0, f64::max)
+}
+
+fn score_reading(source: &ImportedTrack, s: (&str, &str), cand: &Track, c: (&str, &str)) -> f64 {
+    let title = title_similarity(s.0, c.0);
+    let artist = artist_similarity(s.1, c.1);
     let dur = duration_score(source.duration_sec, cand.duration_sec);
     let mut score = title * 0.55 + artist * 0.3 + dur * 0.15;
 
@@ -168,7 +192,7 @@ pub fn score_candidate(source: &ImportedTrack, cand: &Track) -> f64 {
         }
     }
     // A title match with the wrong artist is usually a different song with the same name
-    if artist == 0.0 && !source.artist.is_empty() {
+    if artist == 0.0 && !s.1.is_empty() {
         score = score.min(0.55);
     }
     // Half a minute longer or shorter is another edit or another recording: never a sure match.
@@ -225,7 +249,8 @@ pub fn search_plan(t: &ImportedTrack) -> Vec<Query> {
     let queries = search_queries(t);
     let songs = |text: &str| Query { text: text.to_string(), songs_only: true };
     let mut plan: Vec<Query> = queries.iter().map(|q| songs(q)).collect();
-    let main = primary_artist(&t.artist);
+    let read = readings(&t.title, &t.artist);
+    let main = primary_artist(read.get(1).map_or(&t.artist, |r| r.1));
     if has_cyrillic(&main) {
         let title = queries.last().cloned().unwrap_or_default();
         plan.push(songs(&format!("{} {title}", translit(&main.to_lowercase()))));
@@ -237,13 +262,18 @@ pub fn search_plan(t: &ImportedTrack) -> Vec<Query> {
 }
 
 pub fn search_queries(t: &ImportedTrack) -> Vec<String> {
-    let stripped = NOISE[4].replace_all(&t.title, "");
-    let stripped = NOISE[5].replace_all(&stripped, "");
+    // The artist inside the title is the real one more often than the uploader is.
+    let read = readings(&t.title, &t.artist);
+    let (title, artist) = read.get(1).filter(|r| artist_similarity(&t.artist, r.0) == 0.0).unwrap_or(&read[0]);
+    let mut stripped = title.to_string();
+    for i in 4..NOISE.len() {
+        stripped = NOISE[i].replace_all(&stripped, "").into_owned();
+    }
     let title = match stripped.trim() {
-        "" => t.title.clone(),
+        "" => title.to_string(),
         s => s.to_string(),
     };
-    let main = primary_artist(&t.artist);
+    let main = primary_artist(artist);
     if main.is_empty() {
         vec![title]
     } else {
@@ -258,6 +288,9 @@ where
     F: Fn(Query) -> Fut,
     Fut: Future<Output = Result<Vec<Track>, String>>,
 {
+    if let Some(song) = &t.exact {
+        return MatchedTrack { source: t.clone(), status: "matched".into(), score: 1.0, r#match: Some(song.clone()) };
+    }
     let mut best: (Option<Track>, f64) = (None, 0.0);
     for q in search_plan(t) {
         let results = search(q).await.unwrap_or_default();

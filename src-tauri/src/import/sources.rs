@@ -7,7 +7,7 @@
 
 use super::parsers::mk_str;
 use super::tokens::{self, SpotifyToken, YandexToken};
-use super::{ImportedCollection, ImportedTrack};
+use super::{links, ImportedCollection, ImportedTrack};
 use base64::Engine;
 use regex::Regex;
 use reqwest::Url;
@@ -26,7 +26,7 @@ const YANDEX_OAUTH_CLIENT_ID: &str = "23cabbbdc6cd418abb4b39c32c41195d";
 const YANDEX_API: &str = "https://api.music.yandex.net";
 const YANDEX_LOGIN_LABEL: &str = "import-yandex";
 
-fn client() -> &'static reqwest::Client {
+pub(super) fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| reqwest::Client::builder().user_agent(UA).timeout(Duration::from_secs(15)).build().expect("http client"))
 }
@@ -35,7 +35,7 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-enum Body {
+pub(super) enum Body {
     None,
     Form(Vec<(String, String)>),
 }
@@ -43,7 +43,7 @@ enum Body {
 const MAX_RESPONSE: usize = 20 * 1024 * 1024;
 
 /// JSON (or text) with retries when rate limited; errors are short and readable.
-async fn get_json(url: &str, headers: &[(&str, String)], body: Body) -> Result<Value, String> {
+pub(super) async fn get_json(url: &str, headers: &[(&str, String)], body: Body) -> Result<Value, String> {
     let mut attempt = 0u32;
     let mut res = loop {
         let mut req = match &body {
@@ -88,7 +88,7 @@ async fn get_json(url: &str, headers: &[(&str, String)], body: Body) -> Result<V
     Ok(data.unwrap_or(Value::String(text)))
 }
 
-fn s(v: &Value, key: &str) -> String {
+pub(super) fn s(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
@@ -102,7 +102,7 @@ fn ms(v: Option<&Value>) -> Option<f64> {
     v.and_then(Value::as_f64).map(|m| m / 1000.0)
 }
 
-fn collection(id: String, service: &str, kind: &str, name: String, tracks: Vec<ImportedTrack>) -> ImportedCollection {
+pub(super) fn collection(id: String, service: &str, kind: &str, name: String, tracks: Vec<ImportedTrack>) -> ImportedCollection {
     ImportedCollection { id, service: service.into(), kind: kind.into(), name, tracks, truncated_note: None }
 }
 
@@ -112,14 +112,44 @@ static SPOTIFY_URI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^spotify:(pl
 static SPOTIFY_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/(playlist|album|track)/([A-Za-z0-9]+)").unwrap());
 static YANDEX_HOST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^music\.yandex\.(ru|com|by|kz|uz)$").unwrap());
 
-pub async fn load_from_link(app: &AppHandle, raw: &str) -> Result<Vec<ImportedCollection>, String> {
+/// Every link in what was pasted: a bare link, several, or a message with one inside.
+pub async fn load_from_links(app: &AppHandle, raw: &str, language: &str) -> Result<Vec<ImportedCollection>, String> {
+    let found = links::find_links(raw);
+    if found.is_empty() {
+        return Err("Не вижу здесь ссылки. Скопируйте её кнопкой «Поделиться» в приложении сервиса.".into());
+    }
+    let mut out: Vec<ImportedCollection> = Vec::new();
+    let mut errors = Vec::new();
+    for link in &found {
+        match load_from_link(app, link, language).await {
+            Ok(cols) if cols.iter().all(|c| c.tracks.is_empty()) => errors.push(format!("{link}: в списке нет песен")),
+            Ok(cols) => out.extend(cols.into_iter().filter(|c| !c.tracks.is_empty())),
+            Err(e) if found.len() == 1 => return Err(e),
+            Err(e) => errors.push(format!("{link}: {e}")),
+        }
+    }
+    let Some(last) = out.last_mut() else { return Err(errors.join("\n")) };
+    if !errors.is_empty() {
+        let note = format!("Не открылось: {}", errors.join("; "));
+        last.truncated_note = Some(match last.truncated_note.take() {
+            Some(n) => format!("{n} {note}"),
+            None => note,
+        });
+    }
+    Ok(out)
+}
+
+async fn load_from_link(app: &AppHandle, raw: &str, language: &str) -> Result<Vec<ImportedCollection>, String> {
     let input = raw.trim();
     if let Some(c) = SPOTIFY_URI.captures(input) {
         return Ok(vec![spotify_link(app, &c[1], &c[2]).await?]);
     }
-    let url = Url::parse(input).map_err(|_| "Это не похоже на ссылку".to_string())?;
+    let mut url = Url::parse(input).map_err(|_| "Это не похоже на ссылку".to_string())?;
+    if links::is_short(&url) {
+        url = links::follow(&url).await?;
+    }
     let host = url.host_str().unwrap_or("").trim_start_matches("www.");
-    if host == "open.spotify.com" || host == "spotify.link" {
+    if host == "open.spotify.com" {
         let c = SPOTIFY_PATH
             .captures(url.path())
             .ok_or("Поддерживаются ссылки Spotify на плейлист, альбом или трек")?;
@@ -129,13 +159,22 @@ pub async fn load_from_link(app: &AppHandle, raw: &str) -> Result<Vec<ImportedCo
         return Ok(vec![yandex_link(app, &url).await?]);
     }
     if matches!(host, "soundcloud.com" | "m.soundcloud.com" | "on.soundcloud.com") {
-        return Ok(vec![soundcloud_link(&url).await?]);
+        return soundcloud_link(&url).await;
     }
-    Err("Поддерживаются ссылки Spotify, Яндекс Музыки и SoundCloud".into())
+    if matches!(host, "music.youtube.com" | "youtube.com" | "m.youtube.com" | "youtu.be") {
+        return Ok(vec![links::youtube(app, &url, language).await?]);
+    }
+    if host == "music.apple.com" {
+        return Ok(vec![links::apple(&url).await?]);
+    }
+    if host == "deezer.com" {
+        return Ok(vec![links::deezer(&url).await?]);
+    }
+    Err("Поддерживаются ссылки Spotify, YouTube, Apple Music, Deezer, Яндекс Музыки и SoundCloud".into())
 }
 
 pub const SOUNDCLOUD_NOT_YET: &str =
-    "Вход в SoundCloud не поддерживается. Вставьте ссылку на трек или сет во вкладке «Ссылка», либо загрузите список файлом.";
+    "Вход в SoundCloud не нужен. Вставьте ссылку на свой профиль во вкладке «Ссылка»: приедут лайки и плейлисты.";
 
 // ───────────── SoundCloud ─────────────
 
@@ -146,8 +185,9 @@ static SC_HYDRATION: LazyLock<Regex> =
 static SC_VERSION_TAIL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(mix|edit|version|remix|bootleg|vip|rework|remaster(ed)?)\b").unwrap());
 
-/// A public SoundCloud track or set, from the data its own web page is rendered with.
-async fn soundcloud_link(url: &Url) -> Result<ImportedCollection, String> {
+/// A public SoundCloud track, set or profile (likes, sets, own songs). The page holds the data it is
+/// rendered with, and the key it asks for the rest with.
+async fn soundcloud_link(url: &Url) -> Result<Vec<ImportedCollection>, String> {
     // m.soundcloud.com and on.soundcloud.com short links lead to the same pages.
     let mut page_url = url.clone();
     if page_url.host_str() == Some("m.soundcloud.com") {
@@ -155,7 +195,104 @@ async fn soundcloud_link(url: &Url) -> Result<ImportedCollection, String> {
     }
     page_url.set_query(None);
     let page = get_json(page_url.as_str(), &[], Body::None).await?;
-    parse_soundcloud_page(page.as_str().unwrap_or(""))
+    let html = page.as_str().unwrap_or("");
+    let Some((key, data)) = sc_hydration(html).and_then(|d| Some((s(sc_find(&d, "apiClient")?, "id"), d))) else {
+        return Ok(vec![parse_soundcloud_page(html)?]);
+    };
+    if key.is_empty() {
+        return Ok(vec![parse_soundcloud_page(html)?]);
+    }
+    if let Some(set) = sc_find(&data, "playlist") {
+        return Ok(vec![sc_set(set, &key).await?]);
+    }
+    if sc_find(&data, "sound").is_some() {
+        return Ok(vec![parse_soundcloud_page(html)?]);
+    }
+    let user = sc_find(&data, "user").ok_or("SoundCloud не нашёл эту страницу: она приватная, удалена или ссылка неверная")?;
+    let id = user.get("id").and_then(Value::as_u64).ok_or("SoundCloud не отдал данные профиля")?;
+    let who = s(user, "username");
+    let part = page_url.path_segments().and_then(|mut p| p.nth(1)).unwrap_or("").to_string();
+    let mut out = Vec::new();
+    if matches!(part.as_str(), "" | "likes") {
+        let likes = sc_paged(&format!("users/{id}/track_likes?limit=100"), &key, 10_000).await?;
+        let tracks = likes.iter().filter_map(|l| sc_track(l.get("track")?)).collect();
+        out.push(collection(format!("soundcloud:likes:{id}"), "soundcloud", "likes", format!("SoundCloud: лайки ({who})"), tracks));
+    }
+    if matches!(part.as_str(), "" | "sets" | "albums") {
+        let path = match part.as_str() {
+            "sets" => "playlists_without_albums",
+            "albums" => "albums",
+            _ => "playlists",
+        };
+        for set in sc_paged(&format!("users/{id}/{path}?limit=20"), &key, 200).await? {
+            // One broken set does not take the others with it.
+            out.extend(sc_set(&set, &key).await.ok());
+        }
+    }
+    if matches!(part.as_str(), "" | "tracks" | "popular-tracks") {
+        let own = sc_paged(&format!("users/{id}/tracks?limit=100"), &key, 10_000).await?;
+        out.push(collection(format!("soundcloud:tracks:{id}"), "soundcloud", "playlist", format!("SoundCloud: {who}"), own.iter().filter_map(sc_track).collect()));
+    }
+    if out.iter().all(|c| c.tracks.is_empty()) {
+        return Err("В этом профиле SoundCloud нет открытых песен".into());
+    }
+    Ok(out)
+}
+
+const SC_API: &str = "https://api-v2.soundcloud.com";
+
+fn sc_hydration(html: &str) -> Option<Value> {
+    serde_json::from_str(&SC_HYDRATION.captures(html)?[1]).ok()
+}
+
+fn sc_find<'a>(items: &'a Value, kind: &str) -> Option<&'a Value> {
+    items.as_array()?.iter().find(|x| x.get("hydratable").and_then(Value::as_str) == Some(kind))?.get("data")
+}
+
+/// A list of the site's API from its first page to the last.
+async fn sc_paged(path: &str, key: &str, limit: usize) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    let mut next = format!("{SC_API}/{path}&client_id={key}");
+    loop {
+        let page = get_json(&next, &[], Body::None).await?;
+        let rows = page.get("collection").and_then(Value::as_array).cloned().unwrap_or_default();
+        let more = page.get("next_href").and_then(Value::as_str).filter(|h| h.starts_with(SC_API));
+        let last = rows.is_empty() || more.is_none();
+        out.extend(rows);
+        if last || out.len() >= limit {
+            out.truncate(limit);
+            return Ok(out);
+        }
+        next = format!("{}&client_id={key}", more.unwrap_or_default());
+    }
+}
+
+/// Ids of the set's songs that came without their details.
+pub fn sc_bare_ids(set: &Value) -> Vec<String> {
+    let tracks = set.get("tracks").and_then(Value::as_array).into_iter().flatten();
+    tracks.filter(|t| t.get("title").is_none()).filter_map(|t| t.get("id").and_then(Value::as_u64)).map(|id| id.to_string()).collect()
+}
+
+/// A whole set: a page or a list names only the first songs, the others are asked for by id.
+async fn sc_set(set: &Value, key: &str) -> Result<ImportedCollection, String> {
+    let mut found = std::collections::HashMap::new();
+    for ids in sc_bare_ids(set).chunks(50) {
+        let rows = get_json(&format!("{SC_API}/tracks?ids={}&client_id={key}", ids.join(",")), &[], Body::None).await?;
+        for t in rows.as_array().into_iter().flatten() {
+            if let Some(id) = t.get("id").and_then(Value::as_u64) {
+                found.insert(id, t.clone());
+            }
+        }
+    }
+    let all = set.get("tracks").and_then(Value::as_array).cloned().unwrap_or_default();
+    let full = |t: &Value| t.get("id").and_then(Value::as_u64).and_then(|id| found.get(&id)).and_then(sc_track).or_else(|| sc_track(t));
+    let tracks: Vec<ImportedTrack> = all.iter().filter_map(full).collect();
+    if tracks.is_empty() {
+        return Err("В этом сете SoundCloud нет открытых песен".into());
+    }
+    let id = set.get("id").map(|v| v.to_string()).unwrap_or_default();
+    let name = Some(s(set, "title")).filter(|n| !n.is_empty()).unwrap_or_else(|| "SoundCloud".into());
+    Ok(collection(format!("soundcloud:playlist:{id}"), "soundcloud", "playlist", name, tracks))
 }
 
 fn sc_track(t: &Value) -> Option<ImportedTrack> {
@@ -280,7 +417,7 @@ pub fn parse_spotify_embed(kind: &str, id: &str, html: &str) -> Result<ImportedC
     let mut col = collection(format!("spotify:{kind}:{id}"), "spotify", "playlist", name, tracks);
     if col.tracks.len() >= 100 {
         col.truncated_note = Some(
-            "Публичная страница Spotify отдаёт только первые 100 треков. Подключите аккаунт Spotify или загрузите файл экспорта, чтобы получить весь список.".into(),
+            "По ссылке Spotify отдаёт только первые 100 песен. Весь список: вкладка «Аккаунт», кнопка «Выбрать плейлисты».".into(),
         );
     }
     Ok(col)
@@ -510,7 +647,7 @@ async fn yandex_api(app: &AppHandle, path: &str, form: Option<Vec<(String, Strin
     match get_json(&format!("{YANDEX_API}{path}"), &yandex_headers(app), body).await {
         Ok(data) => Ok(data.get("result").cloned().unwrap_or(Value::Null)),
         Err(e) if e.to_lowercase().contains("legal") => {
-            Err("Яндекс Музыка недоступна из вашего региона. Попробуйте импорт из файла или списка.".into())
+            Err("Яндекс Музыка не работает в стране, откуда вы сейчас подключены. Перенесите список текстом: вкладка «Файл или список».".into())
         }
         Err(e) => Err(e),
     }

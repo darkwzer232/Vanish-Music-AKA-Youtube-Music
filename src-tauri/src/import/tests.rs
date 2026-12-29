@@ -6,7 +6,7 @@ use super::sources::{parse_soundcloud_page, parse_spotify_embed, token_from_frag
 use super::*;
 
 fn t(title: &str, artist: &str, album: Option<&str>, dur: Option<u32>) -> ImportedTrack {
-    ImportedTrack { title: title.into(), artist: artist.into(), album: album.map(Into::into), duration_sec: dur }
+    ImportedTrack { title: title.into(), artist: artist.into(), album: album.map(Into::into), duration_sec: dur, exact: None }
 }
 
 fn yt(id: &str, title: &str, artist: &str, dur: u32) -> Track {
@@ -296,4 +296,129 @@ fn yandex_token_from_redirect() {
 fn text_import_rejects_empty_lists() {
     assert!(load_text("   ".into(), Some("x.txt".into())).is_err());
     assert_eq!(load_text("Muse - Uprising".into(), None).unwrap()[0].name, "Список");
+}
+
+#[test]
+fn links_are_found_in_a_message() {
+    use super::links::find_links;
+    assert_eq!(find_links("Слушай: https://open.spotify.com/track/abc?si=1, и https://youtu.be/xyz."), ["https://open.spotify.com/track/abc?si=1", "https://youtu.be/xyz"]);
+    // Two lines pasted into a one-line field.
+    assert_eq!(find_links("https://deezer.com/album/1https://deezer.com/album/2"), ["https://deezer.com/album/1", "https://deezer.com/album/2"]);
+    assert_eq!(find_links("music.youtube.com/playlist?list=PL1"), ["https://music.youtube.com/playlist?list=PL1"]);
+    assert_eq!(find_links("spotify:album:a1"), ["spotify:album:a1"]);
+    assert!(find_links("Кино — Группа крови").is_empty());
+}
+
+#[test]
+fn youtube_links_lead_to_a_list_or_a_song() {
+    use super::links::{youtube_target, YouTube::*};
+    let t = |u: &str| youtube_target(&reqwest::Url::parse(u).unwrap());
+    assert_eq!(t("https://music.youtube.com/playlist?list=PL1&si=x"), Some(List("PL1".into(), "playlist")));
+    assert_eq!(t("https://www.youtube.com/watch?v=v1&list=PL1"), Some(List("PL1".into(), "playlist")));
+    assert_eq!(t("https://music.youtube.com/watch?v=v1&list=RDAMVMv1"), Some(Song("v1".into())));
+    assert_eq!(t("https://youtu.be/v1?si=x"), Some(Song("v1".into())));
+    assert_eq!(t("https://music.youtube.com/browse/MPREb_1"), Some(List("MPREb_1".into(), "album")));
+    assert_eq!(t("https://www.youtube.com/@someone"), None);
+}
+
+#[test]
+fn apple_music_pages() {
+    use super::links::parse_apple_page;
+    let page = |json: &str| format!(r#"<script type="application/json" id="serialized-server-data">{json}</script>"#);
+    let row = |id: &str, title: &str, by: &str| {
+        format!(r#"{{"title":"{title}","duration":320357,"subtitleLinks":{by},"contentDescriptor":{{"identifiers":{{"storeAdamID":"{id}"}}}}}}"#)
+    };
+    let list = |kind: &str| {
+        page(&format!(
+            r#"{{"data":[{{"data":{{"sections":[{{"itemKind":"containerDetailHeaderLockup","items":[{{"title":"Discovery","subtitleLinks":[{{"title":"Daft Punk"}}],"contentDescriptor":{{"kind":"{kind}","identifiers":{{"storeAdamID":"9"}}}}}}]}},{{"itemKind":"trackLockup","items":[{},{}]}},{{"itemKind":"containerDetailTracklistFooterLockup","items":[{{"description":"1,200 songs"}}]}}]}}}}]}}"#,
+            row("1", "One More Time", "null"),
+            row("2", "Aerodynamic", r#"[{"title":"A"},{"title":"B"}]"#)
+        ))
+    };
+    let album = parse_apple_page(&list("album"), None).unwrap();
+    assert_eq!((album.name.as_str(), album.tracks.len(), album.truncated_note), ("Discovery", 2, None));
+    assert_eq!((album.tracks[0].artist.as_str(), album.tracks[1].artist.as_str(), album.tracks[0].duration_sec), ("Daft Punk", "A, B", Some(320)));
+    let one = parse_apple_page(&list("album"), Some("2")).unwrap();
+    assert_eq!((one.name.as_str(), one.tracks.len()), ("Aerodynamic", 1));
+    // A playlist's subtitle is its owner, not the artist; the page shows a part of it.
+    let playlist = parse_apple_page(&list("playlist"), None).unwrap();
+    assert_eq!(playlist.tracks[0].artist, "");
+    assert!(playlist.truncated_note.unwrap().contains("2 из 1200"));
+    let song = parse_apple_page(&page(r#"{"data":[{"data":{"sections":[{"itemKind":"songDetailHeader","items":[{"title":"T","artists":"X","album":"Y"}]}]}}]}"#), None).unwrap();
+    assert_eq!((song.tracks[0].title.as_str(), song.tracks[0].artist.as_str()), ("T", "X"));
+    assert!(parse_apple_page("<html>", None).is_err());
+}
+
+#[test]
+fn deezer_tracks() {
+    let v = serde_json::json!({ "title": "Numb", "duration": 187, "artist": { "name": "Linkin Park" } });
+    let t = super::links::deezer_track(&v, "Meteora").unwrap();
+    assert_eq!((t.title.as_str(), t.artist.as_str(), t.album.as_deref(), t.duration_sec), ("Numb", "Linkin Park", Some("Meteora"), Some(187)));
+}
+
+#[test]
+fn a_song_from_youtube_is_not_searched() {
+    let song = Track { id: "v1".into(), title: "T".into(), ..Default::default() };
+    let mut track = t("T", "", None, None);
+    track.exact = Some(song.clone());
+    let search = |_: super::matcher::Query| async { panic!("searched") };
+    let r = tauri::async_runtime::block_on(super::matcher::match_one(&track, &search));
+    assert_eq!((r.status.as_str(), r.r#match), ("matched", Some(song)));
+}
+
+#[test]
+fn an_exported_spotify_playlist_or_all_of_them() {
+    use super::exportify::read_export;
+    use std::io::Write;
+    let csv = "\u{feff}Track URI,ISRC,Track Name,Album Name,Artist Name(s),Release Date,Duration (ms)\nspotify:track:1,X,\"One, More\",\"D\",\"A;B\",2001,320357\n";
+    let one = read_export("My_road_mix.csv", csv.as_bytes());
+    assert_eq!((one[0].name.as_str(), one[0].service.as_str(), one[0].kind.as_str()), ("My road mix", "spotify", "playlist"));
+    let song = &one[0].tracks[0];
+    assert_eq!((song.title.as_str(), song.artist.as_str(), song.duration_sec), ("One, More", "A, B", Some(320)));
+
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for name in ["Liked_Songs.csv", "Rock.csv", "readme.txt"] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(csv.as_bytes()).unwrap();
+    }
+    let all = read_export("spotify_playlists.zip", &zip.finish().unwrap().into_inner());
+    assert_eq!(all.iter().map(|c| (c.name.as_str(), c.kind.as_str())).collect::<Vec<_>>(), [("Liked Songs", "likes"), ("Rock", "playlist")]);
+    assert!(read_export("x.zip", b"PK broken").is_empty());
+}
+
+#[test]
+fn a_soundcloud_set_names_only_its_first_songs() {
+    let set = serde_json::json!({ "tracks": [{ "id": 1, "title": "A" }, { "id": 2 }, { "id": 3, "kind": "track" }] });
+    assert_eq!(super::sources::sc_bare_ids(&set), ["2", "3"]);
+}
+
+#[test]
+fn an_upload_names_the_artist_in_its_title() {
+    let sure = [
+        (t("Баста- Урбан", "meow", None, Some(253)), yt("a", "Урбан", "Баста", 253)),
+        (t("Zivert - Зелёные Волны", "FAUSTELIs", None, Some(224)), yt("a", "Зелёные волны", "Zivert", 224)),
+        (t("Hugo Loud – More", "Jessee James", None, Some(150)), yt("a", "More", "Hugo Loud", 150)),
+        (t("keeperc", "Wrangler", None, Some(112)), yt("a", "Wrangler - keeperc", "marian.k000", 0)),
+        (t("молодой калуга & 163ONMYNECK — Вкопанные", "163ONMYNECK", None, Some(110)), yt("a", "Вкопанные", "молодой калуга и 163ONMYNECK", 0)),
+        (
+            t("Aarne & Big Baby Tape & kizaru — Haunted House", "Big Baby Tape", None, Some(151)),
+            yt("a", "Aarne, Big Baby Tape, Kizaru - Haunted House (Official Lyric Video)", "Aarne", 0),
+        ),
+    ];
+    for (song, found) in &sure {
+        let s = score_candidate(song, found);
+        assert!(s >= MATCH_THRESHOLD, "{} {s}", song.title);
+    }
+    let unsure = [
+        (t("North", "prod.44one", None, Some(90)), yt("a", "North", "Afro Celt Sound System", 410)),
+        (t("Talking baby", "VICQ", None, Some(158)), yt("a", "Talking Baby", "DoubleWe", 315)),
+        (t("Тамагочи (slowed)", "Лил Кидд", None, Some(125)), yt("a", "Тамагочи", "лил кидд", 0)),
+        (t("T-Fest", "someone", None, Some(100)), yt("a", "Fest", "T", 300)),
+    ];
+    for (song, found) in &unsure {
+        let s = score_candidate(song, found);
+        assert!(s < MATCH_THRESHOLD, "{} {s}", song.title);
+    }
+    assert_eq!(search_queries(&t("Aarne & BUSHIDO ZHO – City Boy Life", "Рифмы и Панчи", None, None))[0], "Aarne City Boy Life");
+    assert_eq!(search_queries(&t("SoundClout (prod. by whoisradar)", "FRIENDLY THUG 52 NGG", None, None))[0], "FRIENDLY THUG 52 NGG SoundClout");
 }

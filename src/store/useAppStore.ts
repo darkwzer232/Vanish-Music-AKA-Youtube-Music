@@ -233,7 +233,7 @@ function applyThemeToDom(settings: AppSettings) {
     if (face) root.style.setProperty(name, face);
     else root.style.removeProperty(name);
   }
-  root.style.setProperty("--glow", String(Math.min(200, Math.max(0, settings.glow ?? 100)) / 100));
+  root.style.setProperty("--music-light", String(Math.min(200, Math.max(0, settings.glow ?? 100)) / 100));
   root.setAttribute("data-cover", ["round", "vinyl"].includes(settings.coverShape ?? "") ? settings.coverShape! : "square");
   const rgb = accentOf(settings);
   // Text on the accent: a cover may give a deep blue as well as a pale yellow.

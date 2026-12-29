@@ -55,11 +55,6 @@ html[data-custom] .m-app {
   background: transparent;
 }
 
-html[data-theme="liquid-glass"] .ambient-canvas,
-html[data-custom] .ambient-canvas {
-  display: none;
-}
-
 html[data-theme="material"] .sidebar-footnote {
   margin-bottom: 0;
 }
@@ -109,7 +104,7 @@ html[data-theme="material"] {
 }
 
 html[data-theme="material"] {
-  --field-strength: 0.4;
+  --field-strength: 0.65;
   --font-display: var(--font-main);
 }
 

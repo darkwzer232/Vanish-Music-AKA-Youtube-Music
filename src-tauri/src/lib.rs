@@ -226,6 +226,7 @@ pub fn run() {
             import::import_load_link,
             import::import_load_account,
             import::import_load_text,
+            import::import_open_spotify,
             import::import_match,
             import::import_cancel,
         ])

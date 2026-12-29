@@ -56,6 +56,7 @@ const COMMANDS: &[&str] = &[
     "import_load_link",
     "import_load_account",
     "import_load_text",
+    "import_open_spotify",
     "import_match",
     "import_cancel",
 

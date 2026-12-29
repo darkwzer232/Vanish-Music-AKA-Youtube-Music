@@ -676,9 +676,11 @@ html[data-theme="liquid-glass"] .auth-modal {
 
 /* ---------- Phone ---------- */
 
-html[data-theme="liquid-glass"] .m-app > .music-field,
-html[data-custom] .m-app > .music-field {
-  display: none;
+/* The light that moves with the music has to show through the glass. */
+html[data-theme="liquid-glass"] {
+  --field-strength: 1;
+  /* The player floats here: the light goes on under it. */
+  --field-floor: 0px;
 }
 
 html[data-theme="liquid-glass"] .m-app {

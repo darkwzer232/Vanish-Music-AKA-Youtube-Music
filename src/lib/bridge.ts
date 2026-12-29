@@ -98,6 +98,8 @@ declare global {
       importDisconnect: (service: string) => Promise<ImportResult<ImportAccountStatus>>;
       importLoadLink: (url: string) => Promise<ImportResult<ImportedCollection[]>>;
       importLoadAccount: (service: string) => Promise<ImportResult<ImportedCollection[]>>;
+      /** The window for picking Spotify playlists; they arrive as "import-collections". */
+      importOpenSpotify: () => Promise<ImportResult<null>>;
       importLoadText: (text: string, name?: string) => Promise<ImportResult<ImportedCollection[]>>;
       importPickFiles: () => Promise<ImportResult<ImportedCollection[]>>;
       importMatch: (jobId: string, collections: ImportedCollection[]) => Promise<ImportResult<ImportJobResult>>;
