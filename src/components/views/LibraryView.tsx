@@ -5,7 +5,9 @@ import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { CompactTrackCard } from "../TrackCard";
 import { Artwork } from "../Artwork";
-import { formatRelativeTime } from "../../lib/format";
+import { formatRelativeTime, trackCount } from "../../lib/format";
+import { isMobile } from "../../lib/platform";
+import { useKept } from "../../lib/kept";
 
 type LibSubTab = "favorites" | "playlists" | "history";
 
@@ -21,6 +23,7 @@ export const LibraryView: React.FC = () => {
     clearHistory,
     syncYtmPlaylists,
     setAuthModalOpen,
+    setTab,
   } = useAppStore(
     useShallow((s) => ({
       library: s.library,
@@ -33,18 +36,20 @@ export const LibraryView: React.FC = () => {
       clearHistory: s.clearHistory,
       syncYtmPlaylists: s.syncYtmPlaylists,
       setAuthModalOpen: s.setAuthModalOpen,
+      setTab: s.setTab,
     }))
   );
   const t = useT(settings.language);
-  const [subTab, setSubTab] = useState<LibSubTab>("favorites");
-  const [creating, setCreating] = useState(false);
+  const [subTab, setSubTab] = useKept<LibSubTab>("library.tab", "favorites");
+  const [creating, setCreating] = useKept("library.creating", false);
   const [plName, setPlName] = useState("");
   const [plDesc, setPlDesc] = useState("");
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!plName.trim()) return;
-    await createPlaylist(plName, plDesc);
+    // Keep the form (and what was typed) when saving failed; the store shows the error.
+    if (!(await createPlaylist(plName, plDesc))) return;
     setPlName("");
     setPlDesc("");
     setCreating(false);
@@ -96,7 +101,11 @@ export const LibraryView: React.FC = () => {
               <button
                 className="btn-ghost"
                 onClick={() =>
-                  playback.loggedIn ? void syncYtmPlaylists() : setAuthModalOpen(true)
+                  playback.loggedIn
+                    ? void syncYtmPlaylists()
+                    : isMobile
+                      ? setTab("settings") // no sign-in window on phones
+                      : setAuthModalOpen(true)
                 }
               >
                 <RefreshCw size={14} />
@@ -191,8 +200,7 @@ export const LibraryView: React.FC = () => {
                 <div className="item-info">
                   <div className="item-title">{pl.name}</div>
                   <div className="item-sub">
-                    {pl.isYtmSynced ? t.ytmSyncedBadge : t.localBadge} · {pl.tracks.length}{" "}
-                    {t.tracksCount}
+                    {pl.isYtmSynced ? t.ytmSyncedBadge : t.localBadge} · {trackCount(pl.tracks.length, t.tracksCount === "tracks")}
                   </div>
                 </div>
                 {!pl.isYtmSynced && (
@@ -225,12 +233,14 @@ export const LibraryView: React.FC = () => {
           ) : (
             library.history.map((entry, idx) => (
               <div
-                key={`${entry.track.id}_${idx}`}
+                key={entry.track.id /* history is de-duplicated by track id */}
                 className="compact-row"
                 onClick={() =>
                   void playTrack(
                     entry.track,
-                    library.history.map((h) => h.track)
+                    library.history.map((h) => h.track),
+                    0,
+                    { queueIndexHint: idx }
                   )
                 }
               >

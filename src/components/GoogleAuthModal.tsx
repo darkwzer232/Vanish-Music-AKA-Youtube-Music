@@ -16,6 +16,11 @@ import {
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../lib/bridge";
+import { isTauri } from "../lib/tauriVanish";
+
+// The Tauri app signs in through its own player window only: the system-browser handoff and the
+// cookie import are not ported there (their API answers "nothing found" / false), so hide them.
+const ONLY_EMBEDDED = isTauri();
 
 interface DetectedBrowser {
   id: string;
@@ -41,7 +46,9 @@ export const GoogleAuthModal: React.FC = () => {
     }))
   );
   const isEn = settings.language === "en";
-  const [tab, setTab] = useState<"auto" | "embedded" | "import">("auto");
+  const [tab, setTab] = useState<"auto" | "embedded" | "import">(
+    ONLY_EMBEDDED ? "embedded" : "auto"
+  );
   const [browsers, setBrowsers] = useState<DetectedBrowser[]>([]);
   const [progress, setProgress] = useState<ExternalAuthProgress>({
     active: false,
@@ -64,13 +71,19 @@ export const GoogleAuthModal: React.FC = () => {
       }
     });
 
+    if (ONLY_EMBEDDED) {
+      return () => {
+        active = false;
+        off();
+      };
+    }
     void Promise.all([api.getDetectedBrowsers(), api.getExternalAuthProgress()]).then(
       ([list, cur]) => {
         if (!active) return;
         setBrowsers(list);
         setProgress(cur);
-        if (list.length === 0 && tab === "auto") {
-          setTab("import");
+        if (list.length === 0) {
+          setTab((cur) => (cur === "auto" ? "import" : cur));
         }
       }
     );
@@ -160,7 +173,8 @@ export const GoogleAuthModal: React.FC = () => {
               </button>
             </div>
 
-            <div className="seg-tabs" style={{ alignSelf: "flex-start" }}>
+            {!ONLY_EMBEDDED && (
+            <div className="seg-tabs" style={{ alignSelf: "flex-start", maxWidth: "100%" }}>
               <button
                 className={`seg-tab ${tab === "auto" ? "active" : ""}`}
                 onClick={() => setTab("auto")}
@@ -180,6 +194,7 @@ export const GoogleAuthModal: React.FC = () => {
                 {isEn ? "Import Session / File" : "Импорт сессии / файла"}
               </button>
             </div>
+            )}
 
             {tab === "auto" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 13 }}>
@@ -287,7 +302,11 @@ export const GoogleAuthModal: React.FC = () => {
             {tab === "embedded" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 13 }}>
                 <div style={{ fontSize: 12.5, color: "var(--text-secondary)", lineHeight: 1.55 }}>
-                  {isEn
+                  {ONLY_EMBEDDED
+                    ? isEn
+                      ? "The sign-in page of YouTube Music opens in a window of its own. Sign in there: the window closes by itself and your playlists and recommendations load."
+                      : "Откроется окно со страницей входа YouTube Music. Войдите в нём: окно закроется само, а плейлисты и рекомендации загрузятся."
+                    : isEn
                     ? "Sign in directly inside Vanish Sound with aligned Chrome Client Hints. Try the YouTube Music route first — it provides authentic YouTube referrer & cookies before Google Sign-In."
                     : "Вход прямо внутри Vanish Sound с синхронизированными заголовками Chrome. Сначала попробуй вход через страницу music.youtube.com (нажми «Войти» в правом верхнем углу). Если Google напишет «браузер небезопасен» — используй первую вкладку «Через браузер (1 клик)»."}
                 </div>
@@ -303,16 +322,19 @@ export const GoogleAuthModal: React.FC = () => {
                     <Compass size={16} style={{ color: "var(--accent)" }} />
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
                       <span style={{ fontSize: 13, fontWeight: 700 }}>
-                        {isEn ? "Via music.youtube.com (Best)" : "Через music.youtube.com (лучше обходит)"}
+                        {ONLY_EMBEDDED ? (isEn ? "Open the sign-in window" : "Открыть окно входа") : isEn ? "Via music.youtube.com (Best)" : "Через music.youtube.com (лучше обходит)"}
                       </span>
+                      {!ONLY_EMBEDDED && (
                       <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
                         {isEn
                           ? "Click Sign In on YouTube Music inside the window"
                           : "Откроет сайт YTM — нажми «Войти» в правом верхнем углу"}
                       </span>
+                      )}
                     </div>
                   </button>
 
+                  {!ONLY_EMBEDDED && (
                   <button
                     className="auth-browser-btn"
                     onClick={() => {
@@ -332,6 +354,7 @@ export const GoogleAuthModal: React.FC = () => {
                       </span>
                     </div>
                   </button>
+                  )}
                 </div>
               </div>
             )}
@@ -390,7 +413,7 @@ export const GoogleAuthModal: React.FC = () => {
                     height: 90,
                     padding: 10,
                     resize: "none",
-                    fontFamily: "JetBrains Mono, monospace",
+                    fontFamily: "var(--font-mono)",
                     fontSize: 11.5,
                   }}
                   placeholder="curl / Copy as PowerShell / Copy as fetch / Cookie-Editor JSON / cookies.txt / Cookie:"

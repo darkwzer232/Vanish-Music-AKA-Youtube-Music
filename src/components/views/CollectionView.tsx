@@ -1,35 +1,108 @@
-import React from "react";
+import React, { memo } from "react";
 import { Play, Shuffle, Heart, Loader2 } from "lucide-react";
+import { LoadFailed } from "../LoadFailed";
 import { useAppStore } from "../../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { formatTime } from "../../lib/format";
 import { SquareShelfCard } from "../TrackCard";
 import { Artwork } from "../Artwork";
+import { LiveBars } from "../Live";
+import type { Track } from "../../types/music";
+
+/**
+ * One row. It subscribes only to its own "is current / playing / liked" flags, so a playback
+ * tick or a like elsewhere re-renders one or two rows, not the whole (maybe 500-track) list.
+ */
+const CollectionRow = memo(function CollectionRow({
+  track,
+  idx,
+  tracks,
+}: {
+  track: Track;
+  idx: number;
+  tracks: Track[];
+}) {
+  const isCurrent = useAppStore((s) => s.playback.track?.id === track.id);
+  const showEq = useAppStore((s) => s.playback.track?.id === track.id && s.playback.isPlaying);
+  const isFav = useAppStore((s) => s.favoriteIds.has(track.id));
+  return (
+    <div
+      className={`track-row ${isCurrent ? "playing" : ""}`}
+      onClick={() =>
+        void useAppStore.getState().playTrack(track, tracks, 0, {
+          disableShuffle: true,
+          queueIndexHint: idx,
+        })
+      }
+      onContextMenu={(e) => {
+        e.preventDefault();
+        useAppStore.getState().openContextMenu(e.clientX, e.clientY, track);
+      }}
+    >
+      <div style={{ textAlign: "center", fontSize: 12, color: "var(--text-muted)" }}>
+        {showEq ? (
+          <LiveBars />
+        ) : (
+          idx + 1
+        )}
+      </div>
+      <div style={{ width: 40, height: 40, borderRadius: 7, overflow: "hidden" }}>
+        <Artwork src={track.thumbnail} iconSize={14} />
+      </div>
+      <div className="item-info">
+        <div className="item-title">{track.title}</div>
+        <div className="item-sub">{track.artist}</div>
+      </div>
+      <div className="item-sub">{track.album || ""}</div>
+      <div className="row-time">
+        {track.durationSec > 0 ? formatTime(track.durationSec) : ""}
+      </div>
+      <button
+        className={`icon-btn ${isFav ? "liked" : ""}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          void useAppStore.getState().toggleFavorite(track);
+        }}
+      >
+        <Heart size={14} fill={isFav ? "currentColor" : "none"} />
+      </button>
+    </div>
+  );
+});
+
+const KIND: Record<string, [string, string]> = {
+  playlist: ["Playlist", "Плейлист"],
+  album: ["Album", "Альбом"],
+  artist: ["Artist", "Исполнитель"],
+};
 
 export const CollectionView: React.FC = () => {
-  const {
-    activeCollection,
-    collectionLoading,
-    playback,
-    library,
-    settings,
-    playTrack,
-    toggleFavorite,
-    openContextMenu,
-  } = useAppStore(
+  const { collection, collectionLoading, language, playTrack } = useAppStore(
     useShallow((s) => ({
-      activeCollection: s.activeCollection,
+      collection: s.activeCollection,
       collectionLoading: s.collectionLoading,
-      playback: s.playback,
-      library: s.library,
-      settings: s.settings,
+      language: s.settings.language,
       playTrack: s.playTrack,
-      toggleFavorite: s.toggleFavorite,
-      openContextMenu: s.openContextMenu,
     }))
   );
-  const t = useT(settings.language);
+  // A local playlist is read from the library, so removing / adding tracks (here, from the
+  // context menu or from another device) shows up without reopening it.
+  const localPlaylist = useAppStore((s) =>
+    collection ? s.library.playlists.find((p) => p.id === collection.id) : undefined
+  );
+  const activeCollection =
+    collection && localPlaylist && !(localPlaylist.isYtmSynced && localPlaylist.tracks.length === 0)
+      ? {
+          ...collection,
+          title: localPlaylist.name,
+          tracks: localPlaylist.tracks,
+          thumbnail: localPlaylist.cover || localPlaylist.tracks[0]?.thumbnail || collection.thumbnail,
+        }
+      : collection;
+  const t = useT(language);
+  const error = useAppStore((s) => s.collectionError);
+  const retryCollection = useAppStore((s) => s.retryCollection);
 
   if (collectionLoading) {
     return (
@@ -44,12 +117,13 @@ export const CollectionView: React.FC = () => {
         }}
       >
         <Loader2 size={18} className="spin" />
-        <span>Loading...</span>
+        <span>{language === "en" ? "Loading…" : "Загрузка…"}</span>
       </div>
     );
   }
 
-  if (!activeCollection) return null;
+  if (!activeCollection)
+    return error ? <LoadFailed error={error} onRetry={() => void retryCollection()} /> : null;
 
   const shufflePlay = () => {
     if (!activeCollection.tracks.length) return;
@@ -79,7 +153,7 @@ export const CollectionView: React.FC = () => {
                 marginBottom: 6,
               }}
             >
-              {activeCollection.kind}
+              {(KIND[activeCollection.kind] ?? [activeCollection.kind, activeCollection.kind])[language === "en" ? 0 : 1]}
             </div>
             <h1 style={{ fontSize: 30, fontWeight: 800, letterSpacing: "-0.03em" }}>
               {activeCollection.title}
@@ -111,65 +185,21 @@ export const CollectionView: React.FC = () => {
       </div>
 
       <div className="track-table" style={{ marginBottom: 32 }}>
-        {activeCollection.tracks.map((track, idx) => {
-          const isCurrent = playback.track?.id === track.id;
-          const isFav = library.favorites.some((f) => f.id === track.id);
-          return (
-            <div
-              key={`${track.id}_${idx}`}
-              className={`track-row ${isCurrent ? "playing" : ""}`}
-              onClick={() =>
-                void playTrack(track, activeCollection.tracks, 0, {
-                  disableShuffle: true,
-                  queueIndexHint: idx,
-                })
-              }
-              onContextMenu={(e) => {
-                e.preventDefault();
-                openContextMenu(e.clientX, e.clientY, track);
-              }}
-            >
-              <div style={{ textAlign: "center", fontSize: 12, color: "var(--text-muted)" }}>
-                {isCurrent && playback.isPlaying ? (
-                  <div className="mini-eq">
-                    <span />
-                    <span />
-                    <span />
-                  </div>
-                ) : (
-                  idx + 1
-                )}
-              </div>
-              <div style={{ width: 40, height: 40, borderRadius: 7, overflow: "hidden" }}>
-                <Artwork src={track.thumbnail} iconSize={14} />
-              </div>
-              <div className="item-info">
-                <div className="item-title">{track.title}</div>
-                <div className="item-sub">{track.artist}</div>
-              </div>
-              <div className="item-sub">{track.album || ""}</div>
-              <div className="time-txt right">
-                {track.durationSec > 0 ? formatTime(track.durationSec) : ""}
-              </div>
-              <button
-                className={`icon-btn ${isFav ? "liked" : ""}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void toggleFavorite(track);
-                }}
-              >
-                <Heart size={14} fill={isFav ? "currentColor" : "none"} />
-              </button>
-            </div>
-          );
-        })}
+        {activeCollection.tracks.map((track, idx) => (
+          <CollectionRow
+            key={`${track.id}_${idx}`}
+            track={track}
+            idx={idx}
+            tracks={activeCollection.tracks}
+          />
+        ))}
       </div>
 
       {activeCollection.related.length > 0 && (
         <section className="shelf-block">
           <div className="shelf-head">
             <h2 className="shelf-title">
-              {settings.language === "en" ? "More like this" : "Похожие релизы"}
+              {language === "en" ? "More like this" : "Похожие релизы"}
             </h2>
           </div>
           <div className="square-grid">
