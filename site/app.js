@@ -14,7 +14,21 @@ const SONGS = [
   ["planet", "Тихий космос", "Перемотка", [117, 49, 255], [208, 127, 99], [235, 106, 138]],
   ["aurora", "Aurora Synthesis", "Aether Nine", [44, 110, 255], [42, 160, 198], [60, 214, 120]],
 ];
-const cover = (id) => `img/cover-${id}.webp`;
+const cover = (id) => (real ? `${REAL[id][6]}=w544-h544-l90-rj` : `img/cover-${id}.webp`);
+
+// Real songs. Nothing is copied: covers come from YouTube Music, sound from YouTube's own player, which stays in view
+// as its rules ask. Where a page may not reach YouTube (a file on disk, a Claude artifact) the songs above play instead.
+const REAL = {
+  sun: ["Инсайд", "Первый RGN", [255, 60, 40], [150, 60, 48], [255, 120, 84], "_eqjthG0gbA", "https://yt3.googleusercontent.com/yLc5Gc2a-43R-BfXGRxn3AXeSvlBfiik6KzucNRuYQtJiSg1iUGdNB2pN-gNQ8reU-Nv4270VF2T7aQZkA"],
+  dune: ["PLAN A", "REEZY RITRATE", [206, 30, 160], [74, 80, 170], [255, 70, 190], "SRWhAlQF99I", "https://yt3.googleusercontent.com/5gQrW4ba4jjnV5o4rDuDm1zx-5mLqcJ6eqt32Sm7XuuqUo26CPgamuqOogapMmhupcAv3Ud85i9crPsd"],
+  rain: ["остров", "SaintPrince 52", [86, 140, 200], [50, 84, 130], [170, 205, 240], "lDoT3A7lFD0", "https://yt3.googleusercontent.com/cI0b15tT0-erOBkIv8Z8IEfb7S3RM45vV14xpuyrIkFnqowtTQt3MRw7ZaYPOFAQ22JRjddQyZyxjPlo"],
+  pulse: ["Цезарь group", "ICEGERGERT", [96, 180, 70], [60, 120, 150], [190, 215, 120], "LyAaZs1K8aA", "https://yt3.googleusercontent.com/cm4KGQHWw4hXg_VqMuovv2XFxMi6YXQJgnylwFpp6NnO3OxYLGtjOOfnL6ouYNGHDelCcGATkhBKsuM"],
+  city: ["Безлимит", "HOODMISSION", [40, 80, 200], [30, 50, 140], [110, 150, 255], "quo_JKBA318", "https://yt3.googleusercontent.com/KfIqvLTc0q0XTzWkOhkFsPi42GFT9Br7TGs5bWT-6axLvjWTIo5U1iXfKHzm7mLfz0-3qivr6D4WGpBD"],
+  drift: ["Untill I Die", "$mokingaz", [232, 110, 100], [40, 150, 150], [255, 180, 140], "9rkOphYp_Tg", "https://yt3.googleusercontent.com/ozqxbWBoW3Om6rTLSFOl7kha5-mPCv0FSJQ8pOhbI2iQkmIRTd6fZiNyYLQSWMF7vYEmVMTUT1lqfjDq"],
+  planet: ["Не поздно?", "the Hony", [232, 140, 60], [130, 70, 40], [255, 190, 120], "fGa15b8rGnw", "https://yt3.googleusercontent.com/oda09ts_5cFPwPOHLe8N6G4-kH0MFWVBV-11lsTr7WftxLZZrnmitGFs0YomUGGPNmwd_plp8rWEacvy"],
+  aurora: ["Top Dawg", "ALBLAK 52", [205, 160, 50], [120, 90, 40], [245, 205, 110], "KLYPuaTSRRc", "https://yt3.googleusercontent.com/pxBAo9QwQjU8moguFQ-mI-0d9ANpZmJtaajHRZMXX8njBzPVbfDXsA4zRCqCtPJC6b6v5B_8My7WmFI"],
+};
+let real = false;
 const BANDS = 8;
 const heard = Object.fromEntries(Object.entries(LEVELS).map(([k, v]) => [k, Uint8Array.from(atob(v), (c) => c.charCodeAt(0))]));
 
@@ -23,9 +37,36 @@ let song = 0, demo = 0, touched = false;
 const audio = new Audio();
 audio.preload = "none";
 audio.volume = .8;
-const length = () => heard[SONGS[song][0]].length / BANDS / 25;
-const now = () => (touched ? audio.currentTime : demo);
-const playing = () => touched && !audio.paused;
+const tube = { player: null, ready: false, on: false, want: false, jump: null, misses: 0 };
+const length = () => (real && tube.ready && tube.player.getDuration()) || heard[SONGS[song][0]].length / BANDS / 25;
+const now = () => (!touched ? demo : real ? tube.jump ?? ((tube.ready && tube.player.getCurrentTime()) || 0) : audio.currentTime);
+const playing = () => touched && (real ? tube.on : !audio.paused);
+
+function leap() {
+  tube.player.seekTo(tube.jump, true);
+  clearTimeout(tube.landing);
+  tube.landing = setTimeout(() => { tube.jump = null; }, 700);
+}
+function openTube() {
+  if (tube.player || document.getElementById("tube-api")) return;
+  window.onYouTubeIframeAPIReady = () => {
+    tube.player = new YT.Player("tube", {
+      width: "100%", height: "100%", host: "https://www.youtube-nocookie.com", videoId: REAL[SONGS[song][0]][5],
+      playerVars: { autoplay: 1, playsinline: 1, rel: 0 },
+      events: {
+        onReady: () => { tube.ready = true; tube.player.setVolume(80); if (touched) tube.player.loadVideoById(REAL[SONGS[song][0]][5]); },
+        onStateChange: (e) => {
+          tube.on = e.data === YT.PlayerState.PLAYING || (tube.want && e.data === YT.PlayerState.BUFFERING);
+          if (tube.on) { tube.misses = 0; $("video").pause(); }
+          mark();
+          if (e.data === YT.PlayerState.ENDED) choose(song + 1);
+        },
+        onError: () => { if (++tube.misses < SONGS.length) choose(song + 1); },
+      },
+    });
+  };
+  document.head.append(Object.assign(document.createElement("script"), { id: "tube-api", src: "https://www.youtube.com/iframe_api" }));
+}
 
 function show() {
   const [id, title, artist] = SONGS[song];
@@ -37,26 +78,43 @@ function show() {
 }
 function choose(i, start = true) {
   song = (i + SONGS.length) % SONGS.length;
-  audio.src = `tunes/${SONGS[song][0]}.mp3`;
-  demo = 0; burst = 1;
+  if (!real) audio.src = `tunes/${SONGS[song][0]}.mp3`;
+  else if (tube.ready) { if (start) tube.player.loadVideoById(REAL[SONGS[song][0]][5]); else tube.player.cueVideoById(REAL[SONGS[song][0]][5]); }
+  demo = 0; burst = 1; tube.jump = null;
   toFront(song);
   show();
   if (start) play();
 }
 function play() {
-  if (!audio.src) audio.src = `tunes/${SONGS[song][0]}.mp3`;
   touched = true; burst = 1;
   $("video").pause();
+  if (real) {
+    tube.want = true;
+    $("screen").classList.add("up");
+    if (!tube.ready) openTube();
+    else { tube.player.playVideo(); if (tube.jump !== null) leap(); }
+    return;
+  }
+  if (!audio.src) audio.src = `tunes/${SONGS[song][0]}.mp3`;
   audio.play().catch(() => mark());
 }
-const toggle = () => (playing() ? audio.pause() : play());
+function pause() {
+  if (!real) { audio.pause(); return; }
+  tube.want = tube.on = false;
+  if (tube.ready) tube.player.pauseVideo();
+  mark();
+}
+const toggle = () => (playing() ? pause() : play());
 function seek(share) {
   const t = share * length();
   if (!touched) { demo = t; return; }
-  audio.currentTime = t;
+  if (!real) audio.currentTime = t; else { tube.jump = t; if (tube.on) leap(); } // a paused player reports old times, so the place waits here
 }
 function mark() {
   const on = playing();
+  clearTimeout(tube.away);
+  if (real && on) { $("screen").classList.add("up"); document.body.classList.add("tuned"); }
+  else if (real) tube.away = setTimeout(() => { $("screen").classList.remove("up"); document.body.classList.remove("tuned"); }, 2500);
   for (const id of ["drop", "d-play"]) {
     $(id).classList.toggle("on", on);
     $(id).setAttribute("aria-label", on ? "Пауза" : "Включить музыку");
@@ -67,7 +125,7 @@ audio.addEventListener("pause", mark);
 audio.addEventListener("ended", () => choose(song + 1));
 $("d-play").addEventListener("click", toggle);
 $("d-next").addEventListener("click", () => choose(song + 1));
-$("video").addEventListener("play", () => audio.pause());
+$("video").addEventListener("play", pause);
 
 SONGS.forEach(([id, title, artist], i) => {
   const b = document.createElement("button");
@@ -81,7 +139,7 @@ SONGS.forEach(([id, title, artist], i) => {
 // ---------- what the page hears: 8 bands, smoothed ----------
 const level = new Float32Array(BANDS);
 function listen(dt, t) {
-  const data = heard[SONGS[song][0]], on = playing(), at = now() * 25, k = Math.floor(at), f = at - k;
+  const data = heard[SONGS[song][0]], on = playing(), at = (now() * 25) % (data.length / BANDS - 1), k = Math.floor(at), f = at - k;
   for (let i = 0; i < BANDS; i++) {
     const want = on
       ? ((data[k * BANDS + i] || 0) * (1 - f) + (data[(k + 1) * BANDS + i] || 0) * f) / 255
@@ -367,7 +425,7 @@ const WORDS = ["Город мерцает в чужом окне", "Кто-то 
 const lines = WORDS.map((w) => { const p = document.createElement("p"); p.textContent = w; $("lines").append(p); return p; });
 let line = -1;
 function sing() {
-  const at = clamp(now() / length(), 0, .9999) * lines.length, k = Math.floor(at);
+  const at = ((now() / 30) % 1) * lines.length, k = Math.floor(at);
   if (k !== line) {
     line = k;
     lines.forEach((p, i) => { p.style.setProperty("--at", clamp(i - k, -2, 2)); p.style.setProperty("--p", i < k ? "100%" : "0%"); });
@@ -511,3 +569,17 @@ function frame(ms) {
 }
 show();
 requestAnimationFrame(frame);
+
+if (/^http/.test(location.protocol)) {
+  const probe = new Image();
+  probe.onload = () => {
+    if (touched) return; // somebody is already listening
+    real = true;
+    SONGS.forEach((s) => s.splice(1, 5, ...REAL[s[0]].slice(0, 5)));
+    discs.forEach((b, i) => { b.firstElementChild.src = cover(SONGS[i][0]); b.setAttribute("aria-label", `${SONGS[i][1]}, ${SONGS[i][2]}`); });
+    $("rights").textContent = "Песни играют в официальном плеере YouTube, обложки приходят из YouTube Music. Права на них принадлежат их авторам.";
+    show();
+    if (run) carry(document.querySelector("[data-from][aria-pressed=true]").dataset.from);
+  };
+  probe.src = `${REAL.sun[6]}=w544-h544-l90-rj`;
+}
