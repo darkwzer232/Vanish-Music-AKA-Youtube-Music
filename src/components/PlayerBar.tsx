@@ -137,7 +137,7 @@ export const PlayerBar: React.FC = () => {
         <button
           className="player-handle"
           onClick={toggleCollapsed}
-          aria-label={expanded ? "Свернуть" : "Развернуть"}
+          aria-label={expanded ? (settings.language === "en" ? "Collapse" : "Свернуть") : settings.language === "en" ? "Expand" : "Развернуть"}
           aria-expanded={expanded}
         >
           {expanded ? <ChevronDown size={16} /> : <ChevronUp size={16} />}

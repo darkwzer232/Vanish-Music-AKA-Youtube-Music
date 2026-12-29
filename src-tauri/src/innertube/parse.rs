@@ -522,6 +522,28 @@ pub fn parse_collection(id: &str, kind: &str, raw: &Value) -> CollectionDetail {
     CollectionDetail { id: id.to_owned(), kind: kind.to_owned(), title, subtitle, description, thumbnail, tracks, related }
 }
 
+/// The token for a playlist's next page. Only the playlist's own list counts: the page also has
+/// continuations for suggestions and related shelves.
+pub fn next_page(raw: &Value) -> Option<String> {
+    let list = find_first_key(raw, "musicPlaylistShelfRenderer").or_else(|| find_first_key(raw, "musicPlaylistShelfContinuation"));
+    if let Some(token) = list.and_then(|l| l.pointer("/continuations/0/nextContinuationData/continuation")).and_then(Value::as_str) {
+        return Some(token.to_owned());
+    }
+    let items = list.and_then(|l| l.get("contents")).or_else(|| find_first_key(raw, "continuationItems"))?;
+    let last = items.as_array()?.last()?.get("continuationItemRenderer")?;
+    find_first_key(last, "continuationCommand")?.get("token")?.as_str().map(str::to_owned)
+}
+
+/// The songs of a further page, and the token for the one after it.
+pub fn parse_page(raw: &Value) -> (Vec<Track>, Option<String>) {
+    let items = find_first_key(raw, "musicPlaylistShelfContinuation")
+        .and_then(|l| l.get("contents"))
+        .or_else(|| find_first_key(raw, "continuationItems"))
+        .and_then(Value::as_array);
+    let tracks = items.into_iter().flatten().filter_map(parse_responsive_item).filter_map(|i| i.track).collect();
+    (tracks, next_page(raw))
+}
+
 pub fn parse_next_tracks(raw: &Value) -> Vec<Track> {
     fn walk(node: &Value, out: &mut Vec<Track>) {
         match node {

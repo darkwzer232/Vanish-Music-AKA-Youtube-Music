@@ -302,7 +302,11 @@ export const GoogleAuthModal: React.FC = () => {
             {tab === "embedded" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 13 }}>
                 <div style={{ fontSize: 12.5, color: "var(--text-secondary)", lineHeight: 1.55 }}>
-                  {isEn
+                  {ONLY_EMBEDDED
+                    ? isEn
+                      ? "The sign-in page of YouTube Music opens in a window of its own. Sign in there: the window closes by itself and your playlists and recommendations load."
+                      : "Откроется окно со страницей входа YouTube Music. Войдите в нём: окно закроется само, а плейлисты и рекомендации загрузятся."
+                    : isEn
                     ? "Sign in directly inside Vanish Sound with aligned Chrome Client Hints. Try the YouTube Music route first — it provides authentic YouTube referrer & cookies before Google Sign-In."
                     : "Вход прямо внутри Vanish Sound с синхронизированными заголовками Chrome. Сначала попробуй вход через страницу music.youtube.com (нажми «Войти» в правом верхнем углу). Если Google напишет «браузер небезопасен» — используй первую вкладку «Через браузер (1 клик)»."}
                 </div>
@@ -318,16 +322,19 @@ export const GoogleAuthModal: React.FC = () => {
                     <Compass size={16} style={{ color: "var(--accent)" }} />
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
                       <span style={{ fontSize: 13, fontWeight: 700 }}>
-                        {isEn ? "Via music.youtube.com (Best)" : "Через music.youtube.com (лучше обходит)"}
+                        {ONLY_EMBEDDED ? (isEn ? "Open the sign-in window" : "Открыть окно входа") : isEn ? "Via music.youtube.com (Best)" : "Через music.youtube.com (лучше обходит)"}
                       </span>
+                      {!ONLY_EMBEDDED && (
                       <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
                         {isEn
                           ? "Click Sign In on YouTube Music inside the window"
                           : "Откроет сайт YTM — нажми «Войти» в правом верхнем углу"}
                       </span>
+                      )}
                     </div>
                   </button>
 
+                  {!ONLY_EMBEDDED && (
                   <button
                     className="auth-browser-btn"
                     onClick={() => {
@@ -347,6 +354,7 @@ export const GoogleAuthModal: React.FC = () => {
                       </span>
                     </div>
                   </button>
+                  )}
                 </div>
               </div>
             )}

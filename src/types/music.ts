@@ -71,6 +71,8 @@ export interface LastSession {
   volume: number;
   queue: Track[];
   queueIndex: number;
+  shuffle?: boolean;
+  repeatMode?: PlaybackState["repeatMode"];
 }
 
 export interface LibraryData {
@@ -135,6 +137,14 @@ export interface AppSettings {
   /** Motion that follows the music: "auto" (as the system asks), "full",
    *  "calm" (no moving background) or "off". */
   motion?: string;
+  /** Snow, stars, notes… (lib/particles.ts). Missing: off. */
+  particles?: import("../lib/particles").ParticleSettings;
+  /** Strength of the music's light behind the pages, percent. */
+  glow?: number;
+  /** The cover in the player: "square", "round" or "vinyl" (turns while it plays). */
+  coverShape?: string;
+  /** Size of the desktop interface, percent. */
+  uiScale?: number;
   /** Rest while a full-screen game is in front (Windows). On unless switched off. */
   gameMode?: boolean;
   autoCheckUpdates: boolean;

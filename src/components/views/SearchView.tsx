@@ -1,17 +1,20 @@
-import React, { useState } from "react";
+import React from "react";
 import { Loader2, Search, Clock } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
+import { useKept } from "../../lib/kept";
+import { LoadFailed } from "../LoadFailed";
 import { CompactTrackCard, SquareShelfCard } from "../TrackCard";
 
 type FilterTab = "all" | "songs" | "artists" | "albums" | "playlists";
 
 export const SearchView: React.FC = () => {
-  const { searchResult, searchLoading, searchQuery, library, settings, runSearch } = useAppStore(
+  const { searchResult, searchLoading, searchError, searchQuery, library, settings, runSearch } = useAppStore(
     useShallow((s) => ({
       searchResult: s.searchResult,
       searchLoading: s.searchLoading,
+      searchError: s.searchError,
       searchQuery: s.searchQuery,
       library: s.library,
       settings: s.settings,
@@ -19,7 +22,15 @@ export const SearchView: React.FC = () => {
     }))
   );
   const t = useT(settings.language);
-  const [filter, setFilter] = useState<FilterTab>("all");
+  const [filter, setFilter] = useKept<FilterTab>("search.filter", "all");
+
+  const shown = searchResult && {
+    songs: searchResult.tracks,
+    artists: searchResult.artists,
+    albums: searchResult.albums,
+    playlists: searchResult.playlists,
+  };
+  const empty = shown && (filter === "all" ? Object.values(shown).every((l) => !l.length) : !shown[filter].length);
 
   return (
     <div>
@@ -91,7 +102,18 @@ export const SearchView: React.FC = () => {
         </div>
       )}
 
-      {!searchLoading && !searchResult && (
+      {!searchLoading && searchError && (
+        <LoadFailed error={searchError} onRetry={() => void runSearch(searchQuery)} />
+      )}
+
+      {!searchLoading && empty && (
+        <div style={{ padding: "80px 0", textAlign: "center", color: "var(--text-muted)" }}>
+          <Search size={32} style={{ marginBottom: 12, opacity: 0.4 }} />
+          <div>{t.noResults}</div>
+        </div>
+      )}
+
+      {!searchLoading && !searchError && !searchResult && (
         <div style={{ padding: "80px 0", textAlign: "center", color: "var(--text-muted)" }}>
           <Search size={32} style={{ marginBottom: 12, opacity: 0.4 }} />
           <div>{t.searchPlaceholder}</div>

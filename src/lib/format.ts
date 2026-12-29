@@ -46,3 +46,33 @@ export function formatRelativeTime(unixSec: number, lang: string): string {
   const d = Math.floor(diff / 86400);
   return lang === "en" ? `${d}d ago` : `${d} дн назад`;
 }
+
+/** Relative luminance (WCAG), 0..1. */
+function lightness([r, g, b]: readonly number[]): number {
+  const [x, y, z] = [r, g, b].map((v) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * x + 0.7152 * y + 0.0722 * z;
+}
+
+/** Black or white, whichever reads better on this colour. */
+export const onAccent = (rgb: readonly number[]): string => (lightness(rgb) > 0.2 ? "#160d07" : "#fff");
+
+/** A cover's colour, lifted until it is seen on a dark page: same hue, more light. */
+export function readableAccent(rgb: [number, number, number]): [number, number, number] {
+  let out = rgb;
+  for (let i = 0; i < 12 && lightness(out) < 0.2; i++) out = out.map((v) => Math.round(v + (255 - v) * 0.1)) as [number, number, number];
+  return out;
+}
+
+/** "1 песня, 3 песни, 5 песен, 21 песня". */
+export function plural(n: number, one: string, few: string, many: string): string {
+  const tens = n % 100;
+  const ones = n % 10;
+  if (tens > 10 && tens < 20) return many;
+  return ones === 1 ? one : ones > 1 && ones < 5 ? few : many;
+}
+
+/** "3 трека" / "3 tracks". */
+export const trackCount = (n: number, en: boolean): string => `${n} ${en ? (n === 1 ? "track" : "tracks") : plural(n, "трек", "трека", "треков")}`;

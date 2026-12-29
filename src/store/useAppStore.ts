@@ -13,7 +13,7 @@ import { useProgressStore, type PlaybackTick } from "./useProgressStore";
 import { extractDominantRgb } from "../lib/colorExtract";
 import { applyThemeAttrs, fontFace, isLightFrame } from "../lib/themes";
 import { createSettingsQueue, type SettingsEdit } from "../lib/settingsQueue";
-import { findActiveLyricIndex, hexToRgb } from "../lib/format";
+import { findActiveLyricIndex, hexToRgb, onAccent, readableAccent } from "../lib/format";
 import type {
   AppSettings,
   CollectionDetail,
@@ -47,9 +47,11 @@ interface AppStoreState {
   searchQuery: string;
   searchResult: SearchResponse | null;
   searchLoading: boolean;
+  searchError: string | null;
 
   activeCollection: CollectionDetail | null;
   collectionLoading: boolean;
+  collectionError: string | null;
 
   queue: Track[];
   queueIndex: number;
@@ -81,16 +83,27 @@ interface AppStoreState {
   loadHome: (moodKey?: string) => Promise<void>;
   runSearch: (query: string) => Promise<void>;
   openCollection: (browseId: string, kind: string) => Promise<void>;
+  retryCollection: () => Promise<void>;
   openLocalPlaylist: (playlistId: string) => void;
 
   playTrack: (
     track: Track,
     newQueue?: Track[],
     startSec?: number,
-    options?: { disableShuffle?: boolean; queueIndexHint?: number; paused?: boolean }
+    options?: {
+      disableShuffle?: boolean;
+      queueIndexHint?: number;
+      paused?: boolean;
+      /** The same listening goes on with a longer queue: remember what was already heard. */
+      keepShuffle?: boolean;
+      /** Going back: this step is not one to go back to. */
+      back?: boolean;
+    }
   ) => Promise<void>;
-  togglePlay: () => Promise<void>;
-  nextTrack: () => Promise<void>;
+  /** `by` "room": the room follows its host, the user did not press anything. */
+  togglePlay: (by?: "room") => Promise<void>;
+  /** `auto`: the song ended by itself; only then does "repeat one" repeat. */
+  nextTrack: (auto?: boolean) => Promise<void>;
   prevTrack: () => Promise<void>;
   seekTo: (sec: number) => Promise<void>;
   setVolume: (vol: number) => Promise<void>;
@@ -103,6 +116,8 @@ interface AppStoreState {
   removeFromQueue: (index: number) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
+  /** Another list around the song that plays now. */
+  setQueue: (queue: Track[], index: number) => void;
   startRadioFromTrack: (track: Track) => Promise<void>;
   /** Finds the uncensored version of a song, or goes back to its own. */
   toggleOriginal: (track: Track) => Promise<void>;
@@ -146,6 +161,7 @@ let previewTicker: number | null = null;
 let playIntentSeq = 0;
 let lastPlayStartedAt = 0;
 let collectionRequestSeq = 0;
+let lastCollection: [browseId: string, kind: string] | null = null;
 // Drop stale responses when the user switches mood / searches again before the old request ends.
 let homeRequestSeq = 0;
 let searchRequestSeq = 0;
@@ -158,8 +174,20 @@ let trackEndGuard: (() => boolean) | null = null;
 export const setTrackEndGuard = (guard: (() => boolean) | null) => {
   trackEndGuard = guard;
 };
+/** A room's guest: told when the user (not the room) presses play or pause. */
+let userToggle: ((playing: boolean) => void) | null = null;
+export const onUserToggle = (cb: typeof userToggle) => {
+  userToggle = cb;
+};
 // Track ids already played in the current shuffle cycle (true shuffle instead of random-with-repeats)
 const shufflePlayed = new Set<string>();
+/** What was heard before, newest last: "previous" of a shuffled queue. */
+let heard: string[] = [];
+/** "Play next" in a shuffled queue: these come before any random pick, newest last. */
+let playNextIds: string[] = [];
+/** The song on its way to the player. Until the player has it, its reports are about the one before. */
+let startingId: string | null = null;
+let lastLoud = 75;
 let pendingEq: AppSettings["equalizer"] | null = null;
 let eqFlushTimer: number | null = null;
 
@@ -171,7 +199,7 @@ let coverRgb: Rgb = DEFAULT_ACCENT;
 let sentAccent = "";
 
 const accentOf = (settings: AppSettings): Rgb =>
-  settings.accentMode === "custom" ? hexToRgb(settings.accentColor) : coverRgb;
+  settings.accentMode === "custom" ? hexToRgb(settings.accentColor) : isLightFrame(settings) ? coverRgb : readableAccent(coverRgb);
 
 /** Shows settings in this window and tells the player (and so the island) about a new accent. */
 function showSettings(set: StoreSet, settings: AppSettings) {
@@ -205,7 +233,11 @@ function applyThemeToDom(settings: AppSettings) {
     if (face) root.style.setProperty(name, face);
     else root.style.removeProperty(name);
   }
+  root.style.setProperty("--glow", String(Math.min(200, Math.max(0, settings.glow ?? 100)) / 100));
+  root.setAttribute("data-cover", ["round", "vinyl"].includes(settings.coverShape ?? "") ? settings.coverShape! : "square");
   const rgb = accentOf(settings);
+  // Text on the accent: a cover may give a deep blue as well as a pale yellow.
+  root.style.setProperty("--on-accent", onAccent(rgb));
   root.style.setProperty("--accent-r", String(rgb[0]));
   root.style.setProperty("--accent-g", String(rgb[1]));
   root.style.setProperty("--accent-b", String(rgb[2]));
@@ -225,7 +257,12 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
     rawSet((s) => {
       const next = typeof partial === "function" ? partial(s) : partial;
       if (next.library && next.library !== s.library) {
-        return { ...next, favoriteIds: favoriteIdSet(next.library) };
+        const favoriteIds = favoriteIdSet(next.library);
+        const playback = next.playback ?? s.playback;
+        const isFavorite = Boolean(playback.track && favoriteIds.has(playback.track.id));
+        // The island shows the heart from the player's state.
+        if (isFavorite !== playback.isFavorite) void api.syncUiMetadata({ isFavorite });
+        return { ...next, favoriteIds, playback: { ...playback, isFavorite } };
       }
       return next;
     });
@@ -246,9 +283,11 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
   searchQuery: "",
   searchResult: null,
   searchLoading: false,
+  searchError: null,
 
   activeCollection: null,
   collectionLoading: false,
+  collectionError: null,
 
   queue: DEFAULT_LIBRARY.lastSession.queue,
   queueIndex: DEFAULT_LIBRARY.lastSession.queueIndex,
@@ -309,7 +348,7 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
           chill: "chill ambient night drive",
           commute: "night road indie synthwave",
         };
-        const res = await api.searchMusic(moodQueries[mood] || mood);
+        const res = await api.searchMusic(moodQueries[mood] || mood, true);
         if (reqSeq !== homeRequestSeq) return;
         const moodShelves: HomeShelf[] = [];
         if (res.tracks.length) {
@@ -354,7 +393,7 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
     const clean = query.trim();
     if (!clean) return;
     const reqSeq = ++searchRequestSeq;
-    set({ searchQuery: clean, searchLoading: true });
+    set({ searchQuery: clean, searchLoading: true, searchError: null });
     get().setTab("search");
     try {
       const res = await api.searchMusic(clean);
@@ -373,14 +412,19 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
       }));
     } catch (err) {
       if (reqSeq !== searchRequestSeq) return;
-      set({ searchLoading: false });
-      get().pushToast(String(err), "error");
+      // The old list belongs to the old words.
+      set({ searchLoading: false, searchResult: null, searchError: errorText(err) });
     }
   },
 
+  retryCollection: async () => {
+    if (lastCollection) await get().openCollection(...lastCollection);
+  },
+
   openCollection: async (browseId, kind) => {
+    lastCollection = [browseId, kind];
     const reqSeq = ++collectionRequestSeq;
-    set({ collectionLoading: true, activeCollection: null });
+    set({ collectionLoading: true, collectionError: null, activeCollection: null });
     get().setTab("collection");
     try {
       const detail = await api.fetchCollection(browseId, kind);
@@ -388,8 +432,7 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
       set({ activeCollection: detail, collectionLoading: false });
     } catch (err) {
       if (reqSeq !== collectionRequestSeq) return;
-      set({ collectionLoading: false });
-      get().pushToast(String(err), "error");
+      set({ collectionLoading: false, collectionError: errorText(err) });
     }
   },
 
@@ -400,13 +443,15 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
       void get().openCollection(pl.browseId, "playlist");
       return;
     }
+    collectionRequestSeq += 1; // an online one still loading must not take its place
     set({
       collectionLoading: false,
+      collectionError: null,
       activeCollection: {
         id: pl.id,
         kind: "playlist",
         title: pl.name,
-        subtitle: pl.description || `${pl.tracks.length} треков`,
+        subtitle: pl.description || (get().settings.language === "en" ? `${pl.tracks.length} tracks` : `Треков: ${pl.tracks.length}`),
         description: pl.description,
         thumbnail: pl.cover || pl.tracks[0]?.thumbnail || "",
         tracks: pl.tracks,
@@ -419,7 +464,12 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
   playTrack: async (track, newQueue, startSec = 0, options) => {
     playIntentSeq += 1;
     const paused = Boolean(options?.paused);
-    if (newQueue && newQueue !== get().queue) shufflePlayed.clear();
+    if (newQueue && newQueue !== get().queue && !options?.keepShuffle) {
+      shufflePlayed.clear();
+      playNextIds = [];
+    }
+    const from = get().playback.track?.id;
+    if (from && from !== track.id && !options?.back) heard = [...heard.slice(-99), from];
     lastPlayStartedAt = Date.now();
 
     let queue = newQueue ? [...newQueue] : [...get().queue];
@@ -460,12 +510,18 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
     if (shouldClearShuffle) {
       void api.syncUiMetadata({ shuffle: false });
     }
-    void api.playTrack(track, startSec, !paused);
+    startingId = track.id;
+    const mine = playIntentSeq;
+    void Promise.resolve(api.playTrack(track, startSec, !paused))
+      .catch((err) => mine === playIntentSeq && get().pushToast(errorText(err), "error"))
+      .finally(() => {
+        if (mine === playIntentSeq) startingId = null;
+      });
     void api.saveSession(queue, idx);
     void fetchTrackSideEffects(track, get, set);
   },
 
-  togglePlay: async () => {
+  togglePlay: async (by) => {
     const pb = get().playback;
     if (!pb.track) {
       const first = get().queue[0] || get().homeShelves[0]?.items.find((i) => i.track)?.track;
@@ -477,14 +533,15 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
     const nextPlaying = !currentlyPlaying;
     set((s) => ({ playback: { ...s.playback, isPlaying: nextPlaying, isBuffering: false } }));
     useProgressStore.getState().setTick({ isPlaying: nextPlaying, isBuffering: false });
+    if (!by) userToggle?.(nextPlaying);
     await api.togglePlay(nextPlaying);
   },
 
-  nextTrack: async () => {
+  nextTrack: async (auto = false) => {
     const { queue, queueIndex, playback, settings } = get();
     if (!queue.length) return;
 
-    if (playback.repeatMode === "one" && playback.track) {
+    if (auto && playback.repeatMode === "one" && playback.track) {
       await get().seekTo(0);
       if (!playback.isPlaying) await get().togglePlay();
       return;
@@ -504,17 +561,25 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
         shufflePlayed.clear();
         candidates = pool(false);
       }
-      nextIdx = candidates.length
+      let asked = -1;
+      while (asked < 0 && playNextIds.length) {
+        const id = playNextIds.pop();
+        asked = queue.findIndex((t, i) => t.id === id && i !== queueIndex);
+      }
+      nextIdx = asked >= 0
+        ? asked
+        : candidates.length
         ? candidates[Math.floor(Math.random() * candidates.length)]
         : queue.length; // cycle exhausted -> fall through to radio / stop
     }
 
     if (nextIdx < queue.length) {
-      await get().playTrack(queue[nextIdx], queue);
+      // The place, not only the song: a queue may hold the same one twice.
+      await get().playTrack(queue[nextIdx], queue, 0, { queueIndexHint: nextIdx });
       return;
     }
     if (playback.repeatMode === "all") {
-      await get().playTrack(queue[0], queue);
+      await get().playTrack(queue[0], queue, 0, { queueIndexHint: 0 });
       return;
     }
 
@@ -528,15 +593,14 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
         if (fresh.length) {
           await get().playTrack(fresh[0], [...queue, ...fresh], 0, {
             queueIndexHint: queue.length,
+            keepShuffle: true,
           });
           return;
         }
       } catch {
-        // ignore
+        // No radio: the queue simply ends here.
       }
     }
-
-    set((s) => ({ playback: { ...s.playback, isPlaying: false } }));
   },
 
   prevTrack: async () => {
@@ -546,8 +610,17 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
       return;
     }
     if (!queue.length) return;
+    if (get().playback.shuffle) {
+      while (heard.length) {
+        const id = heard.pop();
+        const at = queue.findIndex((t, i) => t.id === id && i !== queueIndex);
+        if (at < 0) continue;
+        await get().playTrack(queue[at], queue, 0, { queueIndexHint: at, back: true });
+        return;
+      }
+    }
     const prevIdx = queueIndex > 0 ? queueIndex - 1 : queue.length - 1;
-    await get().playTrack(queue[prevIdx], queue);
+    await get().playTrack(queue[prevIdx], queue, 0, { queueIndexHint: prevIdx, back: true });
   },
 
   seekTo: async (sec) => {
@@ -557,6 +630,7 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
 
   setVolume: async (vol) => {
     const clamped = Math.max(0, Math.min(100, Math.round(vol)));
+    if (clamped > 0) lastLoud = clamped;
     set((s) => ({
       playback: { ...s.playback, volume: clamped, muted: clamped === 0 },
     }));
@@ -564,6 +638,8 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
   },
 
   toggleMute: async () => {
+    // Turned down to nothing: sound comes back at the last volume that could be heard.
+    if (get().playback.volume === 0) return get().setVolume(lastLoud);
     const muted = !get().playback.muted;
     set((s) => ({ playback: { ...s.playback, muted } }));
     await api.setMuted(muted);
@@ -572,6 +648,7 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
   toggleShuffle: () => {
     const shuffle = !get().playback.shuffle;
     shufflePlayed.clear();
+    playNextIds = [];
     set((s) => ({ playback: { ...s.playback, shuffle } }));
     void api.syncUiMetadata({ shuffle });
   },
@@ -601,6 +678,8 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
     const idx = old >= 0 && old < queueIndex ? queueIndex - 1 : queueIndex;
     if (playNext) copy.splice(Math.min(idx + 1, copy.length), 0, track);
     else copy.push(track);
+    if (playNext) playNextIds = [...playNextIds.filter((id) => id !== track.id), track.id];
+    shufflePlayed.delete(track.id);
     set({ queue: copy, queueIndex: idx });
     void api.saveSession(copy, idx);
     get().pushToast(
@@ -657,6 +736,11 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
     void api.saveSession(nextQueue, 0);
   },
 
+  setQueue: (queue, queueIndex) => {
+    set({ queue, queueIndex });
+    void api.saveSession(queue, queueIndex);
+  },
+
   startRadioFromTrack: async (track) => {
     get().pushToast(
       get().settings.language === "en"
@@ -664,8 +748,10 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
         : `Собираю радио-микс для «${track.title}»...`,
       "accent"
     );
+    const mine = ++playIntentSeq;
     try {
       const mix = await api.fetchRadioMix(track.id);
+      if (mine !== playIntentSeq) return; // the user chose something else meanwhile
       const list = mix.length ? [track, ...mix.filter((t) => t.id !== track.id)] : [track];
       await get().playTrack(track, list);
       set({ queueOpen: true });
@@ -850,7 +936,7 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
           kind: "update",
           who: "",
           title: `Vanish Sound ${info.latestVersion}`,
-          body: "Вышла новая версия",
+          body: get().settings.language === "en" ? "A new version is out" : "Вышла новая версия",
         });
       }
     } catch (err) {
@@ -917,8 +1003,8 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
       }
     }
     // Playing now: go on from the same second in the other version.
-    if (get().playback.track?.id === track.id && get().playback.isPlaying) {
-      void api.playTrack(track, useProgressStore.getState().currentTime, true);
+    if (get().playback.track?.id === track.id) {
+      void api.playTrack(track, useProgressStore.getState().currentTime, useProgressStore.getState().isPlaying);
     }
   },
 
@@ -934,6 +1020,14 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
   },
 
   applyExternalPlayback: (pb) => {
+    if (startingId && pb.track?.id !== startingId) {
+      // Still about the song before: only what does not belong to a song counts.
+      const { volume, muted, shuffle, repeatMode, playbackRate, loggedIn, accountName, accountAvatar } = pb;
+      set((s) => ({
+        playback: { ...s.playback, volume, muted, shuffle, repeatMode, playbackRate, loggedIn, accountName, accountAvatar },
+      }));
+      return;
+    }
     useProgressStore.getState().setTick({
       currentTime: pb.currentTime,
       duration: pb.duration,
@@ -952,7 +1046,12 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
 
     set({
       // The accent is decided here; the player only passes it on and may still have the old one.
-      playback: { ...pb, currentLyric: activeText, accentRgb: accentOf(prev.settings) },
+      playback: {
+        ...pb,
+        currentLyric: activeText,
+        accentRgb: accentOf(prev.settings),
+        isFavorite: Boolean(pb.track && prev.favoriteIds.has(pb.track.id)),
+      },
       activeLyricIndex: activeIdx,
     });
 
@@ -970,11 +1069,11 @@ type StoreSet = (
 
 async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
   if (get().initialized) return;
-  const [settings, library, playback] = await Promise.all([
-    api.getSettings(),
-    api.getLibrary(),
-    api.getPlaybackState(),
-  ]);
+  // The look at once; the first sync, which the player waits for, may bring newer settings.
+  void api.getSettings().then((s) => !get().initialized && showSettings(set, s)).catch(() => {});
+  const playback = await api.getPlaybackState();
+  const [settings, library] = await Promise.all([api.getSettings(), api.getLibrary()]);
+  if (playback.volume > 0) lastLoud = playback.volume;
 
   const restoredQueue = library.lastSession.queue?.length
     ? library.lastSession.queue
@@ -1069,6 +1168,20 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
     if (error) get().pushToast(error, "error");
   });
 
+  let refusedAt = 0;
+  let refusedInRow = 0;
+  api.listenEvent<void>("track-unavailable", () => {
+    const { playback, queue, settings } = get();
+    const en = settings.language === "en";
+    const name = playback.track?.title ?? "";
+    get().pushToast(en ? `YouTube does not play "${name}": removed or blocked` : `YouTube не даёт включить «${name}»: удалена или закрыта`, "error");
+    if (trackEndGuard?.()) return;
+    refusedInRow = Date.now() - refusedAt < 30_000 ? refusedInRow + 1 : 1;
+    refusedAt = Date.now();
+    // A whole queue of such songs must not be run through for ever.
+    if (queue.length > 1 && refusedInRow < Math.min(queue.length, 6)) void get().nextTrack();
+  });
+
   api.listenEvent<void>("track-ended", () => {
     // Guard against stale track-ended events arriving right after user manually starts a new track/playlist
     if (Date.now() - lastPlayStartedAt < 2000) return;
@@ -1085,7 +1198,12 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
       );
       return;
     }
-    void get().nextTrack();
+    void get().nextTrack(true);
+  });
+
+  // The system's own media buttons and the phone's notification.
+  api.listenEvent<string>("media-button", (action) => {
+    if (action === "play" || action === "pause") userToggle?.(action === "play");
   });
 
   api.listenEvent<string>("tray-action", (action) => {
@@ -1111,6 +1229,9 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
       if (tr) void get().toggleFavorite(tr);
     }
     if (action === "open_lyrics") get().setTab("lyrics");
+    if (action === "toggle_pin") {
+      void get().changeSettings((s) => ({ ...s, island: { ...s.island, pinned: !s.island.pinned } }));
+    }
   });
 
   // Browser preview ticker (only outside Electron)
@@ -1121,7 +1242,7 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
       const nextTime = st.playback.currentTime + 0.4 * st.playback.playbackRate;
       const dur = st.playback.duration || st.playback.track.durationSec || 210;
       if (nextTime >= dur) {
-        void st.nextTrack();
+        void st.nextTrack(true);
         return;
       }
       const t = Date.now() * 0.004;
@@ -1178,6 +1299,7 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
 function pausePlayback(set: StoreSet) {
   set((s) => ({ playback: { ...s.playback, isPlaying: false, isBuffering: false } }));
   useProgressStore.getState().setTick({ isPlaying: false, isBuffering: false });
+  userToggle?.(false);
   void api.togglePlay(false);
 }
 

@@ -55,7 +55,8 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: async () => ({ url: "u", key: "
 vi.mock("../src/lib/tauriVanish", () => ({ isTauri: () => true }));
 vi.mock("../src/store/useAppStore", () => ({
   setTrackEndGuard: () => {},
-  useAppStore: { getState: () => ({ playback: { track: null, playbackRate: 1 } }), subscribe: () => () => {} },
+  onUserToggle: () => {},
+  useAppStore: { getState: () => ({ playback: { track: null, playbackRate: 1 }, settings: { language: "ru" } }), subscribe: () => () => {} },
 }));
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
 const { useSocial } = await import("../src/social/social");

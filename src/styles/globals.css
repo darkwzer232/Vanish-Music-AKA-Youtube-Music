@@ -336,7 +336,7 @@ button {
   padding: 0 4px;
   border-radius: 10px;
   background: var(--accent);
-  color: #160d07;
+  color: var(--on-accent, #160d07);
   font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -2988,4 +2988,118 @@ html[data-still] *::after {
 }
 .app-shell.focus .titlebar {
   justify-content: flex-end;
+}
+
+/* ---------- Particles, the light's strength, the cover's shape ---------- */
+
+.particles {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+}
+
+:is(.m-app, .m-player) > .particles.back {
+  z-index: -1;
+}
+
+.particles.front {
+  z-index: 900;
+}
+
+.music-field {
+  opacity: min(1, var(--glow, 1));
+  filter: brightness(max(1, var(--glow, 1)));
+}
+
+.fx-options {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  padding-left: 14px;
+  border-left: 2px solid var(--hairline);
+}
+
+.fx-color {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fx-color input[type="color"] {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: none;
+}
+
+html:is([data-cover="round"], [data-cover="vinyl"]) :is(.np-art-stage, .m-player-art) {
+  border-radius: 50%;
+}
+
+html[data-cover="vinyl"] .np-art-stage > *,
+html[data-cover="vinyl"] .m-player-art {
+  animation: record 14s linear infinite;
+}
+
+html[data-cover="vinyl"] .resting .m-player-art,
+html[data-cover="vinyl"] .np-art-stage.resting > *,
+html[data-cover="vinyl"][data-still] :is(.np-art-stage > *, .m-player-art) {
+  animation-play-state: paused;
+}
+
+/* The record's label and hole. */
+html[data-cover="vinyl"] :is(.np-art-stage, .m-player-art-wrap)::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  margin: auto;
+  width: 22%;
+  max-width: 84px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  translate: 0 var(--record-lift, 0);
+  background: radial-gradient(circle, var(--bg-base) 0 14%, var(--accent) 15% 60%, rgb(0 0 0 / 0.55) 61% 100%);
+  pointer-events: none;
+}
+
+html[data-cover="vinyl"] :is(.np-art-stage, .m-player-art-wrap) {
+  position: relative;
+}
+
+html[data-cover="vinyl"] .m-player-art-wrap {
+  --record-lift: -25px; /* the meter hangs under the cover */
+}
+
+@keyframes record {
+  to {
+    rotate: 360deg;
+  }
+}
+
+/* ---------- A list that did not load (components/LoadFailed.tsx) ---------- */
+
+.load-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 24px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+}
+
+.load-failed-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.load-failed-text {
+  max-width: 60ch;
+  font-size: 13px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }

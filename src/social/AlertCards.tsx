@@ -2,6 +2,7 @@ import { Check, Download, MessageCircle, UserPlus, X } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { useAlerts, type Alert } from "./alerts";
 import { runAction } from "./actions";
+import { say } from "../i18n/say";
 
 const ICON = { message: MessageCircle, info: UserPlus, request: UserPlus, update: Download };
 
@@ -25,7 +26,7 @@ function AlertCard({ a }: { a: Alert }) {
   const text = (
     <>
       <span className="alert-title">{a.title}</span>
-      <span className="alert-body">{a.kind === "update" && progress !== null ? `Скачивается: ${Math.round(progress * 100)}%` : a.body}</span>
+      <span className="alert-body">{a.kind === "update" && progress !== null ? `${say("Скачивается", "Downloading")}: ${Math.round(progress * 100)}%` : a.body}</span>
     </>
   );
   return (
@@ -41,19 +42,19 @@ function AlertCard({ a }: { a: Alert }) {
       {a.kind === "request" && (
         <div className="alert-actions">
           <button className="soc-btn primary" onClick={() => void runAction("accept", a.who)}>
-            <Check size={14} /> Принять
+            <Check size={14} /> {say("Принять", "Accept")}
           </button>
           <button className="soc-btn" onClick={() => void runAction("decline", a.who)}>
-            Отклонить
+            {say("Отклонить", "Decline")}
           </button>
         </div>
       )}
       {a.kind === "update" && (
         <button className="soc-btn primary" disabled={progress !== null} onClick={() => void useAppStore.getState().installUpdate()}>
-          Обновить
+          {say("Обновить", "Update")}
         </button>
       )}
-      <button className="alert-close" aria-label="Закрыть" onClick={close}>
+      <button className="alert-close" aria-label={say("Закрыть", "Close")} onClick={close}>
         <X size={16} />
       </button>
     </div>

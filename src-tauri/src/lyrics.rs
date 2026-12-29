@@ -32,6 +32,9 @@ pub struct LyricsResponse {
     pub plain: Option<String>,
     pub source: String,
     pub instrumental: bool,
+    /// Compared with the song. Files from before 2.0.21 may hold another song's lyrics.
+    #[serde(default)]
+    pub checked: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -40,6 +43,9 @@ struct LrcLibRecord {
     synced_lyrics: Option<String>,
     plain_lyrics: Option<String>,
     instrumental: bool,
+    track_name: String,
+    artist_name: String,
+    duration: f64,
 }
 
 #[derive(Deserialize)]
@@ -112,15 +118,45 @@ async fn query_get(title: &str, artist: &str, album: Option<&str>, duration: f64
     res.json().await.ok()
 }
 
-async fn query_search(title: &str, artist: &str) -> Option<LrcLibRecord> {
+/// Letters and digits only, for comparing names.
+fn bare(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// The found record that is this very song. Timed lines fit only a recording of the same length:
+/// a live version or a remix would run ahead or behind.
+fn pick(mut list: Vec<LrcLibRecord>, title: &str, artist: &str, duration: f64) -> Option<LrcLibRecord> {
+    let alike = |a: &str, b: &str| {
+        let (a, b) = (bare(a), bare(b));
+        !a.is_empty() && !b.is_empty() && (a.contains(&b) || b.contains(&a))
+    };
+    let titled = |r: &LrcLibRecord| alike(&clean_title(&r.track_name), title);
+    let by = |r: &LrcLibRecord| alike(&r.artist_name, artist);
+    let as_long = |r: &LrcLibRecord| duration > 5.0 && (r.duration - duration).abs() <= 3.0;
+    let timed = |r: &LrcLibRecord| r.synced_lyrics.as_deref().is_some_and(|s| !s.is_empty());
+    let at = list
+        .iter()
+        .position(|r| timed(r) && titled(r) && by(r) && as_long(r))
+        // The artist may be written in other letters.
+        .or_else(|| list.iter().position(|r| timed(r) && titled(r) && as_long(r)));
+    if let Some(at) = at {
+        return Some(list.swap_remove(at));
+    }
+    let at = list.iter().position(|r| titled(r) && by(r) && r.plain_lyrics.as_deref().is_some_and(|p| !p.is_empty()))?;
+    let mut words = list.swap_remove(at);
+    if duration > 5.0 {
+        words.synced_lyrics = None;
+    }
+    Some(words)
+}
+
+async fn query_search(title: &str, artist: &str, duration: f64) -> Option<LrcLibRecord> {
     let q = format!("{artist} {title}").trim().to_owned();
     let res = client().get("https://lrclib.net/api/search").query(&[("q", q)]).send().await.ok()?;
     if !res.status().is_success() {
         return None;
     }
-    let mut list: Vec<LrcLibRecord> = res.json().await.ok()?;
-    let pos = list.iter().position(|r| r.synced_lyrics.as_deref().is_some_and(|s| !s.is_empty())).unwrap_or(0);
-    (!list.is_empty()).then(|| list.swap_remove(pos))
+    pick(res.json().await.ok()?, title, artist, duration)
 }
 
 #[tauri::command]
@@ -129,17 +165,21 @@ pub async fn lyrics_fetch(app: AppHandle, cache: State<'_, Lyrics>, payload: Lyr
         return Ok(hit);
     }
     let disk = cache_file(&app, &payload.track_id);
-    if let Some(saved) = disk.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<LyricsResponse>(&b).ok()) {
+    if let Some(saved) = disk.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<LyricsResponse>(&b).ok()).filter(|s| s.checked) {
         cache.put(&saved);
         return Ok(saved);
     }
 
     let title = clean_title(&payload.title);
     let artist = payload.artist.split([',', '&', '•', '·']).next().map(str::trim).filter(|a| !a.is_empty()).unwrap_or(&payload.artist);
-    let record = match query_get(&title, artist, payload.album.as_deref(), payload.duration_sec).await {
-        Some(r) => Some(r),
-        None => query_search(&title, artist).await,
-    };
+    let mut record = query_get(&title, artist, payload.album.as_deref(), payload.duration_sec).await;
+    // "Simon & Garfunkel" is one name.
+    if record.is_none() && artist != payload.artist {
+        record = query_get(&title, &payload.artist, None, payload.duration_sec).await;
+    }
+    if record.is_none() {
+        record = query_search(&title, artist, payload.duration_sec).await;
+    }
     let record = record.unwrap_or_default();
     let res = LyricsResponse {
         track_id: payload.track_id,
@@ -147,6 +187,7 @@ pub async fn lyrics_fetch(app: AppHandle, cache: State<'_, Lyrics>, payload: Lyr
         plain: record.plain_lyrics.filter(|p| !p.is_empty()),
         source: "LRCLIB".into(),
         instrumental: record.instrumental,
+        checked: true,
     };
     // Cache only what was found: a miss may succeed later (LRCLIB grows).
     if !res.synced.is_empty() || res.plain.is_some() || res.instrumental {
@@ -261,6 +302,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_same_song_gives_timed_lines() {
+        let r = |name: &str, artist: &str, duration: f64, synced: bool| LrcLibRecord {
+            synced_lyrics: synced.then(|| "[00:01.00] x".into()),
+            plain_lyrics: Some("words".into()),
+            track_name: name.into(),
+            artist_name: artist.into(),
+            duration,
+            ..Default::default()
+        };
+        let got = |list, d| pick(list, "Lemon Tree", "Fool's Garden", d);
+        // Another song and a live version come first in the search.
+        let found = got(vec![r("Lemon", "U2", 191.0, true), r("Lemon Tree (Live)", "Fools Garden", 240.0, true), r("Lemon Tree", "Fool’s Garden", 192.0, true)], 191.0).unwrap();
+        assert_eq!(found.duration, 192.0);
+        // Only the live one: its words, without its times.
+        let found = got(vec![r("Lemon Tree (Live)", "Fools Garden", 240.0, true)], 191.0).unwrap();
+        assert!(found.synced_lyrics.is_none() && found.plain_lyrics.is_some());
+        assert!(got(vec![r("Zombie", "The Cranberries", 191.0, true)], 191.0).is_none());
+    }
+
+
+    #[test]
     fn lrc_lines_with_repeated_stamps_are_sorted() {
         let raw = "[ti:Song]\n[00:12.5]Second\n[00:01.00][00:30.123]Chorus\r\n[1:02]Late\nno stamp";
         let got = parse_lrc(raw);
@@ -291,7 +353,7 @@ mod tests {
     fn memory_cache_keeps_the_last_150() {
         let c = Lyrics::default();
         for i in 0..160 {
-            c.put(&LyricsResponse { track_id: format!("t{i}"), synced: vec![], plain: None, source: "LRCLIB".into(), instrumental: false });
+            c.put(&LyricsResponse { track_id: format!("t{i}"), synced: vec![], plain: None, source: "LRCLIB".into(), instrumental: false, checked: true });
         }
         assert!(c.get("t0").is_none());
         assert!(c.get("t159").is_some());

@@ -309,9 +309,20 @@ pub async fn connect_spotify(app: &AppHandle, client_id: &str) -> Result<(), Str
     let challenge = base64url(&Sha256::digest(verifier.as_bytes()));
     let state = base64url(&random_bytes::<12>()?);
 
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", SPOTIFY_REDIRECT_PORT))
-        .await
-        .map_err(|e| format!("Не удалось открыть порт {SPOTIFY_REDIRECT_PORT}: {e}"))?;
+    // An earlier try left in the browser still holds the port: it ends here.
+    static NEWER_TRY: tokio::sync::Notify = tokio::sync::Notify::const_new();
+    NEWER_TRY.notify_waiters();
+    let mut tries = 0;
+    let listener = loop {
+        match tokio::net::TcpListener::bind(("127.0.0.1", SPOTIFY_REDIRECT_PORT)).await {
+            Ok(l) => break l,
+            Err(_) if tries < 10 => {
+                tries += 1;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            Err(e) => return Err(format!("Не удалось открыть порт {SPOTIFY_REDIRECT_PORT}: {e}")),
+        }
+    };
     let mut auth = Url::parse("https://accounts.spotify.com/authorize").expect("static url");
     auth.query_pairs_mut()
         .append_pair("client_id", cid)
@@ -323,9 +334,12 @@ pub async fn connect_spotify(app: &AppHandle, client_id: &str) -> Result<(), Str
         .append_pair("state", &state);
     app.opener().open_url(auth.as_str(), None::<&str>).map_err(|e| e.to_string())?;
 
-    let code = tokio::time::timeout(Duration::from_secs(300), wait_for_callback(&listener, &state))
-        .await
-        .map_err(|_| "Время ожидания входа в Spotify истекло".to_string())??;
+    let code = tokio::select! {
+        code = tokio::time::timeout(Duration::from_secs(300), wait_for_callback(&listener, &state)) =>
+            code.map_err(|_| "Время ожидания входа в Spotify истекло".to_string())??,
+        () = NEWER_TRY.notified() => return Err("Вход в Spotify начат заново".into()),
+    };
+    drop(listener);
 
     let tok = spotify_token_request(&[
         ("grant_type", "authorization_code"),

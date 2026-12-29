@@ -1,5 +1,6 @@
 import React, { memo } from "react";
 import { Play, Shuffle, Heart, Loader2 } from "lucide-react";
+import { LoadFailed } from "../LoadFailed";
 import { useAppStore } from "../../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
@@ -70,6 +71,12 @@ const CollectionRow = memo(function CollectionRow({
   );
 });
 
+const KIND: Record<string, [string, string]> = {
+  playlist: ["Playlist", "Плейлист"],
+  album: ["Album", "Альбом"],
+  artist: ["Artist", "Исполнитель"],
+};
+
 export const CollectionView: React.FC = () => {
   const { collection, collectionLoading, language, playTrack } = useAppStore(
     useShallow((s) => ({
@@ -94,6 +101,8 @@ export const CollectionView: React.FC = () => {
         }
       : collection;
   const t = useT(language);
+  const error = useAppStore((s) => s.collectionError);
+  const retryCollection = useAppStore((s) => s.retryCollection);
 
   if (collectionLoading) {
     return (
@@ -108,12 +117,13 @@ export const CollectionView: React.FC = () => {
         }}
       >
         <Loader2 size={18} className="spin" />
-        <span>Loading...</span>
+        <span>{language === "en" ? "Loading…" : "Загрузка…"}</span>
       </div>
     );
   }
 
-  if (!activeCollection) return null;
+  if (!activeCollection)
+    return error ? <LoadFailed error={error} onRetry={() => void retryCollection()} /> : null;
 
   const shufflePlay = () => {
     if (!activeCollection.tracks.length) return;
@@ -143,7 +153,7 @@ export const CollectionView: React.FC = () => {
                 marginBottom: 6,
               }}
             >
-              {activeCollection.kind}
+              {(KIND[activeCollection.kind] ?? [activeCollection.kind, activeCollection.kind])[language === "en" ? 0 : 1]}
             </div>
             <h1 style={{ fontSize: 30, fontWeight: 800, letterSpacing: "-0.03em" }}>
               {activeCollection.title}

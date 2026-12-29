@@ -79,6 +79,7 @@ export const ScrubBar: React.FC<ScrubBarProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return; // the right button opens menus
     e.preventDefault();
     try {
       e.currentTarget.setPointerCapture(e.pointerId);

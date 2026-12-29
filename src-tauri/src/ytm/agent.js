@@ -479,8 +479,21 @@
         window._lact = Date.now();
         youThere();
       }
+      // Removed, blocked in this country, age-restricted: it will never play.
+      const refused = () => {
+        try {
+          const r = p && typeof p.getPlayerResponse === "function" ? p.getPlayerResponse() : null;
+          const status = r && r.playabilityStatus && r.playabilityStatus.status;
+          return Boolean(status) && !["OK", "LIVE_STREAM_OFFLINE"].includes(status);
+        } catch {
+          return false;
+        }
+      };
       // No video yet: keep queued media keys and the ad count for the next snapshot.
-      if (!v) return null;
+      if (!v) {
+        const vid = new URLSearchParams(location.search).get("v") || "";
+        return vid && refused() ? { videoId: vid, paused: true, unavailable: true } : null;
+      }
       const mediaActions =
         window.__VANISH_MEDIA_ACTIONS__ && window.__VANISH_MEDIA_ACTIONS__.length
           ? window.__VANISH_MEDIA_ACTIONS__.splice(0)
@@ -578,6 +591,7 @@
       return {
         currentTime, duration, isPlaying, isBuffering, paused: Boolean(v.paused), ended, adSkipped, adsHit,
         videoId, hasEq: Boolean(g), liveSpectrum, mediaActions,
+        unavailable: !isPlaying && !adSkipped && currentTime === 0 && refused(),
         systemPause: Boolean(window.__VANISH_SYS_PAUSE__) && Boolean(v.paused),
       };
     },

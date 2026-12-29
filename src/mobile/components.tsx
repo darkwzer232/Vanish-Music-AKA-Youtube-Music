@@ -109,9 +109,13 @@ export function Segmented<T extends string>({
 /**
  * Renders a long list in pages: the first `step` items, then more each time a sentinel near
  * the end scrolls into view. Returns how many to render and the sentinel element.
+ * `place` keeps how far the list was opened, so coming back lands on the same row.
  */
-export function useIncremental(total: number, step = 50): [number, React.ReactNode] {
-  const [count, setCount] = useState(step);
+export function useIncremental(total: number, step = 50, place = ""): [number, React.ReactNode] {
+  const [count, setCount] = useState(() => opened.get(place) ?? step);
+  useEffect(() => {
+    if (place) opened.set(place, count);
+  }, [place, count]);
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const el = ref.current;
@@ -256,3 +260,5 @@ export const CardShelf: React.FC<{ title: string; items: ShelfItem[] }> = ({ tit
     </section>
   );
 };
+
+const opened = new Map<string, number>();

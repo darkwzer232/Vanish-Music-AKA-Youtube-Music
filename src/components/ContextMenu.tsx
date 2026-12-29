@@ -10,6 +10,7 @@ import {
   Link2,
   User,
   FolderPlus,
+  ListX,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { knownOriginal } from "../lib/originals";
@@ -29,6 +30,8 @@ export const ContextMenu: React.FC = () => {
     toggleFavorite,
     addToPlaylist,
     openCollection,
+    removeFromPlaylist,
+    openPlaylistId,
     pushToast,
   } = useAppStore(
     useShallow((s) => ({
@@ -43,6 +46,8 @@ export const ContextMenu: React.FC = () => {
       toggleFavorite: s.toggleFavorite,
       addToPlaylist: s.addToPlaylist,
       openCollection: s.openCollection,
+      removeFromPlaylist: s.removeFromPlaylist,
+      openPlaylistId: s.activeTab === "collection" ? s.activeCollection?.id : undefined,
       pushToast: s.pushToast,
     }))
   );
@@ -63,6 +68,8 @@ export const ContextMenu: React.FC = () => {
   const track = contextMenu?.track;
   const isFav = track ? library.favorites.some((f) => f.id === track.id) : false;
   const localPlaylists = library.playlists.filter((p) => !p.isYtmSynced);
+
+  const inPlaylist = localPlaylists.find((p) => p.id === openPlaylistId && p.tracks.some((x) => x.id === track?.id));
 
   return (
     <AnimatePresence>
@@ -142,13 +149,25 @@ export const ContextMenu: React.FC = () => {
             {isFav ? t.removeFavorite : t.toggleFavorite}
           </button>
 
+          {inPlaylist && (
+            <button
+              className="context-item"
+              onClick={() => {
+                void removeFromPlaylist(inPlaylist.id, track.id);
+                closeContextMenu();
+              }}
+            >
+              <ListX size={14} /> {settings.language === "en" ? "Remove from playlist" : "Убрать из плейлиста"}
+            </button>
+          )}
+
           {localPlaylists.length > 0 && (
             <>
               <div className="context-sep" />
               <div style={{ padding: "4px 10px", fontSize: 11, color: "var(--text-muted)" }}>
                 {t.addToPlaylist}
               </div>
-              {localPlaylists.slice(0, 5).map((pl) => (
+              {localPlaylists.map((pl) => (
                 <button
                   key={pl.id}
                   className="context-item"

@@ -354,7 +354,7 @@ fn on_snapshot(app: &AppHandle, raw: &str) {
     let mut ended_state = None;
     for a in &actions {
         match a {
-            Action::Ended => {
+            Action::Ended | Action::Unavailable => {
                 // State first: the UI's "repeat one" resumes only when it sees playback stopped.
                 s.pb.is_playing = false;
                 s.pb.is_buffering = false;
@@ -383,6 +383,12 @@ fn on_snapshot(app: &AppHandle, raw: &str) {
                     emit_state(app, pb);
                 }
                 let _ = app.emit_to("main", "track-ended", ());
+            }
+            Action::Unavailable => {
+                if let Some(pb) = &ended_state {
+                    emit_state(app, pb);
+                }
+                let _ = app.emit_to("main", "track-unavailable", ());
             }
             Action::AdsBlocked(_) => {}
             Action::Media(m) => media_key(app, &m, is_playing),
@@ -528,9 +534,9 @@ pub fn set_account(app: &AppHandle, name: Option<String>, avatar: Option<String>
     if s.pb.account_name == name && s.pb.account_avatar == avatar {
         return;
     }
-    s.pb.account_name = name.clone();
-    s.pb.account_avatar = avatar.clone();
-    let _ = app.emit_to("main", "auth-changed", json!({ "loggedIn": s.pb.logged_in, "accountName": name, "accountAvatar": avatar }));
+    s.pb.account_name = name;
+    s.pb.account_avatar = avatar;
+    // Not "auth-changed": learning the name at every start is not a new sign-in.
     emit_state(app, &s.pb);
 }
 
@@ -596,7 +602,7 @@ pub async fn player_init(
             return Ok(s.pb.clone());
         }
         s.started = true;
-        let vol = s.ctl.set_volume(if volume > 0.0 { volume } else { 75.0 });
+        let vol = s.ctl.set_volume(if volume.is_finite() { volume } else { 75.0 });
         let rate = s.ctl.set_rate(rate);
         s.ctl.normalize = normalize;
         s.eq = equalizer;
@@ -696,6 +702,16 @@ pub async fn player_play_track(
 
 #[tauri::command]
 pub async fn player_toggle(app: AppHandle, player: State<'_, Player>, want_playing: Option<bool>) -> Result<(), String> {
+    // The song had ended and nothing followed. Playing it again is a new start, so that its next
+    // end is noticed too.
+    let again = {
+        let s = player.lock();
+        let next = want_playing.unwrap_or(!s.pb.is_playing);
+        s.ctl.pending.clone().zip(s.pb.track.clone()).filter(|_| next && s.ctl.over()).map(|(p, t)| (p, t, s.pb.is_favorite))
+    };
+    if let Some((p, track, is_favorite)) = again {
+        return player_play_track(app, player, track, Some(p.video_id), 0.0, true, is_favorite).await;
+    }
     let mut s = player.lock();
     let next = want_playing.unwrap_or(!s.pb.is_playing);
     s.pb.is_playing = next;
@@ -719,6 +735,7 @@ pub async fn player_toggle(app: AppHandle, player: State<'_, Player>, want_playi
     s.ctl.on_play(now);
     let (vol, muted, pending) = (s.ctl.volume, s.ctl.muted, s.ctl.pending.clone());
     let page_vid = s.ctl.page_video_id.clone();
+    let switching = s.ctl.switched_ago(now) < 6000;
     drop(s);
     emit_state(&app, &pb);
     emit_tick(&app, &pb);
@@ -727,7 +744,8 @@ pub async fn player_toggle(app: AppHandle, player: State<'_, Player>, want_playi
     let w = window(&app).ok_or("player window missing")?;
     let on_watch = on_music_page(&w).is_some_and(|u| u.path() == "/watch");
     match pending {
-        Some(p) if !on_watch || (!page_vid.is_empty() && page_vid != p.video_id) => {
+        // Just after a switch the page still names the song before: it is loading ours.
+        Some(p) if !on_watch || (!switching && !page_vid.is_empty() && page_vid != p.video_id) => {
             // Replaced by autoplay = our track had ended: start it over, with end detection re-armed.
             let ended = on_watch && page_vid != p.video_id;
             let start = if ended { 0.0 } else { p.start_sec };
@@ -876,7 +894,13 @@ pub async fn player_open_login(app: AppHandle, player: State<'_, Player>) -> Res
     #[allow(unreachable_code)]
     create_window(&app, None).map_err(|e| e.to_string())?;
     let w = window(&app).ok_or("player window missing")?;
-    player.lock().logging_in = true;
+    {
+        let mut s = player.lock();
+        s.logging_in = true;
+        // The page goes away: the song comes back at this place.
+        let at = s.pb.current_time;
+        s.ctl.keep_place(at);
+    }
     w.navigate(Url::parse(LOGIN_URL).expect("static url"))?;
     w.show(true)?;
     // Close the window by itself once YouTube Music has the account cookies.
@@ -903,6 +927,8 @@ pub async fn player_logout(app: AppHandle, player: State<'_, Player>) -> Result<
         // The page goes away: without this the stall recovery would start the music again.
         let mut s = player.lock();
         s.ctl.on_pause(now_ms());
+        let at = s.pb.current_time;
+        s.ctl.keep_place(at);
         s.pb.is_playing = false;
         s.pb.is_buffering = false;
         emit_state(&app, &s.pb);

@@ -80,6 +80,36 @@ fn small_helpers() {
 }
 
 #[test]
+#[ignore = "asks YouTube Music"]
+fn a_long_playlist_is_read_to_its_end() {
+    tauri::async_runtime::block_on(async {
+        let api = super::super::Api::anonymous();
+        let id = std::env::var("VANISH_PLAYLIST").unwrap_or_else(|_| "VLPL4fGSI1pDJn6O1LS0XSdF3RyO0Rq_LDeI".into());
+        let raw = api.post("browse", serde_json::json!({ "browseId": id })).await.expect("browse");
+        let mut tracks = parse_collection(&id, "playlist", &raw).tracks;
+        let first = tracks.len();
+        api.rest_of_playlist(&raw, &mut tracks).await;
+        println!("first page {first}, all {}", tracks.len());
+        assert!(tracks.len() > first);
+    });
+}
+
+#[test]
+fn the_next_page_of_a_playlist_is_found_in_both_forms() {
+    let end = serde_json::json!({ "continuationItemRenderer": { "continuationEndpoint": { "commandExecutorCommand": {
+        "commands": [{ "x": 1 }, { "continuationCommand": { "token": "T1" } }] } } } });
+    let first = serde_json::json!({ "a": { "musicPlaylistShelfRenderer": { "contents": [{ "x": 1 }, end] } } });
+    assert_eq!(next_page(&first).as_deref(), Some("T1"));
+    let later = serde_json::json!({ "onResponseReceivedActions": [{ "appendContinuationItemsAction": { "continuationItems": [end] } }] });
+    assert_eq!(parse_page(&later).1.as_deref(), Some("T1"));
+    let old = serde_json::json!({ "musicPlaylistShelfRenderer": { "contents": [], "continuations": [{ "nextContinuationData": { "continuation": "T2" } }] } });
+    assert_eq!(next_page(&old).as_deref(), Some("T2"));
+    // Suggestions have their own: not ours.
+    let other = serde_json::json!({ "musicPlaylistShelfRenderer": { "contents": [{ "x": 1 }] }, "musicShelfRenderer": { "continuations": [{ "nextContinuationData": { "continuation": "NO" } }] } });
+    assert_eq!(next_page(&other), None);
+}
+
+#[test]
 #[ignore]
 fn dump_parsed() {
     let dir = std::env::var("VANISH_PARSE_DUMP").expect("VANISH_PARSE_DUMP");

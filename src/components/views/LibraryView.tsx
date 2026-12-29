@@ -5,8 +5,9 @@ import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { CompactTrackCard } from "../TrackCard";
 import { Artwork } from "../Artwork";
-import { formatRelativeTime } from "../../lib/format";
+import { formatRelativeTime, trackCount } from "../../lib/format";
 import { isMobile } from "../../lib/platform";
+import { useKept } from "../../lib/kept";
 
 type LibSubTab = "favorites" | "playlists" | "history";
 
@@ -39,8 +40,8 @@ export const LibraryView: React.FC = () => {
     }))
   );
   const t = useT(settings.language);
-  const [subTab, setSubTab] = useState<LibSubTab>("favorites");
-  const [creating, setCreating] = useState(false);
+  const [subTab, setSubTab] = useKept<LibSubTab>("library.tab", "favorites");
+  const [creating, setCreating] = useKept("library.creating", false);
   const [plName, setPlName] = useState("");
   const [plDesc, setPlDesc] = useState("");
 
@@ -199,8 +200,7 @@ export const LibraryView: React.FC = () => {
                 <div className="item-info">
                   <div className="item-title">{pl.name}</div>
                   <div className="item-sub">
-                    {pl.isYtmSynced ? t.ytmSyncedBadge : t.localBadge} · {pl.tracks.length}{" "}
-                    {t.tracksCount}
+                    {pl.isYtmSynced ? t.ytmSyncedBadge : t.localBadge} · {trackCount(pl.tracks.length, t.tracksCount === "tracks")}
                   </div>
                 </div>
                 {!pl.isYtmSynced && (

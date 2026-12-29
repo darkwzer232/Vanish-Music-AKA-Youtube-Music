@@ -120,6 +120,8 @@ export const DynamicIslandApp: React.FC = () => {
     const offSet = api.listenEvent<AppSettings>("settings-updated", (nextSt) => {
       if (!active) return;
       setSettings(nextSt);
+      // Unpinned from elsewhere: it was open only for the pin.
+      if (pinnedRef.current && !nextSt.island.pinned && !pointerInside.current) setHovered(false);
       setPinned(nextSt.island.pinned);
     });
 
@@ -373,6 +375,7 @@ export const DynamicIslandApp: React.FC = () => {
                       onClick={() => {
                         const next = !pinned;
                         setPinned(next);
+                        void api.islandAction("toggle_pin");
                         if (!next) {
                           pointerInside.current = false;
                           setHovered(false);

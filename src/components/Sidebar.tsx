@@ -13,9 +13,11 @@ import {
   Users,
 } from "lucide-react";
 import { useSocial } from "../social/social";
+import { trackCount } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../i18n/translations";
+import { keep } from "../lib/kept";
 import { Artwork } from "./Artwork";
 import type { NavTab } from "../types/music";
 
@@ -104,7 +106,11 @@ export const Sidebar: React.FC = () => {
           <button
             className="icon-btn"
             style={{ width: 24, height: 24 }}
-            onClick={() => setTab("library")}
+            onClick={() => {
+              keep("library.tab", "playlists");
+              keep("library.creating", true);
+              setTab("library");
+            }}
             title={t.createPlaylist}
           >
             <Plus size={14} />
@@ -130,7 +136,7 @@ export const Sidebar: React.FC = () => {
               <div className="sidebar-pl-info">
                 <span className="sidebar-pl-title">{pl.name}</span>
                 <span className="sidebar-pl-meta">
-                  {pl.isYtmSynced ? t.ytmSyncedBadge : `${pl.tracks.length} ${t.tracksCount}`}
+                  {pl.isYtmSynced ? t.ytmSyncedBadge : trackCount(pl.tracks.length, t.tracksCount === "tracks")}
                 </span>
               </div>
             </button>
@@ -144,7 +150,7 @@ export const Sidebar: React.FC = () => {
           AdBlock
         </span>
         <span style={{ fontVariantNumeric: "tabular-nums" }}>
-          {playback.adBlockedCount > 0 ? `${playback.adBlockedCount}` : "Active"}
+          {playback.adBlockedCount > 0 ? `${playback.adBlockedCount}` : settings.language === "en" ? "Active" : "Включён"}
         </span>
       </div>
     </aside>

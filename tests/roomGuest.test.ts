@@ -25,18 +25,21 @@ const app = {
     useProgressStore.getState().setTick({ isPlaying: player.playing, duration: 300 });
   },
   seekTo: async (at: number) => player.move(at),
-  togglePlay: async () => {
+  togglePlay: async (by?: "room") => {
     player.tick();
     player.toggles += 1;
     player.playing = !player.playing;
+    if (!by) userToggled(player.playing);
     useProgressStore.getState().setTick({ isPlaying: player.playing });
   },
   setPlaybackRate: async () => {},
 };
+let userToggled: (playing: boolean) => void = () => {};
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../src/lib/tauriVanish", () => ({ isTauri: () => false }));
 vi.mock("../src/store/useAppStore", () => ({
   setTrackEndGuard: () => {},
+  onUserToggle: (cb: ((playing: boolean) => void) | null) => (userToggled = cb ?? (() => {})),
   useAppStore: { getState: () => app, subscribe: () => () => {} },
 }));
 const { guestSync, useSocial } = await import("../src/social/social");
@@ -88,6 +91,28 @@ describe("a guest in a room", () => {
     expect(app.playback.track?.id).toBe(track.id);
     expect(player.playing).toBe(false);
     expect(player.toggles).toBe(0);
+  });
+
+  it("follows to the next song when its own copy ended first", async () => {
+    await run(20_000);
+    // YouTube's page after the end: stopped, back at zero.
+    player.playing = false;
+    player.pos = 0;
+    useProgressStore.getState().setTick({ isPlaying: false, currentTime: 0 });
+    const next = { ...track, id: "oHg5SJYRHA0" };
+    guest.state({ track: next, positionSec: 0, playing: true, sentAt: Date.now() + SKEW, name: "Лиза" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(app.playback.track?.id).toBe(next.id);
+    expect(useSocial.getState().room?.held).toBe(false);
+  });
+
+  it("starts again after the player stopped by itself", async () => {
+    await run(20_000);
+    player.playing = false;
+    useProgressStore.getState().setTick({ isPlaying: false });
+    await run(8_000);
+    expect(player.playing).toBe(true);
+    expect(Math.abs(player.pos - hostPos())).toBeLessThan(0.6);
   });
 
   it("stays paused after a pause of its own, then catches up", async () => {

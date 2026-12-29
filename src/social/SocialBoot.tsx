@@ -27,9 +27,17 @@ export function SocialBoot() {
       const st = useSocial.getState();
       if (st.openChat && useAppStore.getState().activeTab === "friends") st.setOpenChat(st.openChat);
     };
+    // Started without internet: try again once it is there.
+    const online = () => {
+      if (useSocial.getState().status === "error") void useSocial.getState().start();
+    };
     window.addEventListener("focus", back);
+    window.addEventListener("online", online);
+    const again = window.setInterval(online, 60_000);
     return () => {
       window.removeEventListener("focus", back);
+      window.removeEventListener("online", online);
+      window.clearInterval(again);
       for (const l of [off, act]) void l.then((f) => f());
     };
   }, []);

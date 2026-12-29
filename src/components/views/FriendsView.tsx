@@ -20,8 +20,9 @@ import { useAppStore } from "../../store/useAppStore";
 import { isOnline, safeTrack, useFriendLists, useSocial, type Message, type Profile } from "../../social/social";
 import { Artwork } from "../Artwork";
 import "../../styles/social.css";
+import { say } from "../../i18n/say";
 
-const displayName = (p: Profile | null | undefined) => p?.name || (p?.friend_code ? `#${p.friend_code}` : "Без имени");
+const displayName = (p: Profile | null | undefined) => p?.name || (p?.friend_code ? `${say("Друг", "Friend")} ${p.friend_code.slice(0, 4)}` : say("Без имени", "No name"));
 
 function useAsync() {
   const [busy, setBusy] = useState(false);
@@ -43,7 +44,7 @@ function useAsync() {
 }
 
 function Avatar({ p, size = 40 }: { p: Profile; size?: number }) {
-  const letter = displayName(p).replace("#", "").slice(0, 1).toUpperCase();
+  const letter = displayName(p).slice(0, 1).toUpperCase();
   return (
     <span className="soc-avatar" style={{ width: size, height: size }} aria-hidden>
       {letter}
@@ -63,6 +64,12 @@ export function FriendsView() {
     void start();
   }, [start]);
 
+  // The chat left open is read again once the user is back at it.
+  useEffect(() => {
+    const st = useSocial.getState();
+    if (st.openChat) st.setOpenChat(st.openChat);
+  }, []);
+
   // On a phone the chat covers the list; Back returns to it.
   useBackLayer(isMobile && !!openChat, () => setOpenChat(null));
 
@@ -70,7 +77,7 @@ export function FriendsView() {
     return (
       <div className="soc-page">
         <header className="soc-head">
-          <h1 className="soc-title">Друзья</h1>
+          <h1 className="soc-title">{say("Друзья", "Friends")}</h1>
         </header>
         <SetupState status={status} error={error} />
       </div>
@@ -81,7 +88,7 @@ export function FriendsView() {
     <div className={`soc-page soc-ready ${openChat ? "chat-open" : ""}`}>
       <div className="soc-side">
         <header className="soc-head">
-          <h1 className="soc-title">Друзья</h1>
+          <h1 className="soc-title">{say("Друзья", "Friends")}</h1>
           <MyCode />
         </header>
         <RoomPanel />
@@ -106,22 +113,22 @@ function SetupState({ status, error }: { status: string; error: string | null })
   }
   const text =
     status === "off"
-      ? "Друзья, чат и совместное прослушивание работают в приложении Vanish Sound для Windows и Android."
+      ? say("Друзья, чат и совместное прослушивание работают в приложении Vanish Sound для Windows и Android.", "Friends, chat and listening together work in the Vanish Sound app for Windows, Linux and Android.")
       : status === "signed-out"
-        ? "Войдите в синхронизацию через GitHub: тот же вход открывает друзей, чат и комнаты для совместного прослушивания."
-        : error || "Не удалось подключиться";
+        ? say("Войдите в синхронизацию через GitHub: тот же вход открывает друзей, чат и комнаты для совместного прослушивания.", "Sign in to sync with GitHub: the same sign-in opens friends, chat and rooms to listen together.")
+        : error || say("Не удалось подключиться", "Could not connect");
   return (
     <div className="soc-empty">
       <Users size={32} strokeWidth={1.6} />
       <p>{text}</p>
       {status === "signed-out" && (
         <button className="soc-btn primary" onClick={() => setTab("settings")}>
-          Открыть настройки синхронизации
+          {say("Открыть настройки синхронизации", "Open the sync settings")}
         </button>
       )}
       {(status === "error" || status === "no-schema") && (
         <button className="soc-btn" onClick={() => void useSocial.getState().start()}>
-          Повторить
+          {say("Повторить", "Try again")}
         </button>
       )}
     </div>
@@ -145,16 +152,16 @@ function MyCode() {
     <div className="soc-me">
       <input
         className="soc-input soc-name"
-        placeholder="Ваше имя для друзей"
+        placeholder={say("Ваше имя для друзей", "Your name for friends")}
         maxLength={40}
         value={name}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => name.trim() !== me.name && void run(() => setName(name))}
         onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-        aria-label="Ваше имя"
+        aria-label={say("Ваше имя", "Your name")}
       />
-      <button className="soc-code" onClick={() => void copy()} title="Скопировать код">
-        <span className="soc-code-label">Мой код</span>
+      <button className="soc-code" onClick={() => void copy()} title={say("Скопировать код", "Copy the code")}>
+        <span className="soc-code-label">{say("Мой код", "My code")}</span>
         <span className="soc-mono">{me.friend_code}</span>
         {copied ? <Check size={14} /> : <Copy size={14} />}
       </button>
@@ -171,39 +178,39 @@ function RoomPanel() {
 
   if (room) {
     return (
-      <section className="soc-room live" aria-label="Комната">
+      <section className="soc-room live" aria-label={say("Комната", "Room")}>
         <div className="soc-room-top">
           <Radio size={16} />
-          <span className="soc-room-title">{room.host ? `Ведёте вы: ${room.hostName}` : `Ведёт: ${room.hostName || "подключение…"}`}</span>
+          <span className="soc-room-title">{`${room.host ? say("Ведёте вы", "You host") : say("Ведёт", "Host")}: ${room.hostName || say("подключение…", "connecting…")}`}</span>
           <span className="soc-mono soc-room-code">{room.code}</span>
         </div>
         <p className="soc-room-members">
-          {room.members.length ? `Слушают: ${room.members.map((m) => (m.host ? `${m.name} (ведущий)` : m.name)).join(", ")}` : "Подключение…"}
+          {room.members.length ? `${say("Слушают", "Listening")}: ${room.members.map((m) => (m.host ? `${m.name} (${say("ведущий", "host")})` : m.held ? `${m.name} (${say("на паузе", "paused")})` : m.name)).join(", ")}` : say("Подключение…", "Connecting…")}
         </p>
         <p className="soc-hint">
           {room.host
-            ? "Все слышат ваш трек и позицию. Пригласите друга из чата или продиктуйте код."
+            ? say("Все слышат ваш трек и позицию. Пригласите друга из чата или продиктуйте код.", "Everyone hears your song at your place in it. Invite a friend from the chat or tell them the code.")
             : !room.hostOnline
-              ? "Ведущий сейчас не в сети."
+              ? say("Ведущий сейчас не в сети.", "The host is offline now.")
               : room.held
-                ? "У вас пауза. Нажмите «Играть», чтобы вернуться к ведущему."
-                : "Трек, пауза и перемотка идут от ведущего."}
+                ? say("У вас пауза. Нажмите «Играть», чтобы вернуться к ведущему.", "You are on pause. Press Play to rejoin the host.")
+                : say("Трек, пауза и перемотка идут от ведущего.", "The song, pauses and seeking come from the host.")}
         </p>
         <button className="soc-btn" onClick={() => void leaveRoom()}>
-          <LogOut size={14} /> Выйти из комнаты
+          <LogOut size={14} /> {say("Выйти из комнаты", "Leave the room")}
         </button>
       </section>
     );
   }
   return (
-    <section className="soc-room" aria-label="Слушать вместе">
+    <section className="soc-room" aria-label={say("Слушать вместе", "Listen together")}>
       <div className="soc-room-top">
         <Headphones size={16} />
-        <span className="soc-room-title">Слушать вместе</span>
+        <span className="soc-room-title">{say("Слушать вместе", "Listen together")}</span>
       </div>
       <div className="soc-row">
         <button className="soc-btn primary" disabled={busy} onClick={() => void run(createRoom)}>
-          Создать комнату
+          {say("Создать комнату", "Create a room")}
         </button>
       </div>
       <form
@@ -215,14 +222,14 @@ function RoomPanel() {
       >
         <input
           className="soc-input soc-mono"
-          placeholder="Код комнаты"
+          placeholder={say("Код комнаты", "Room code")}
           value={code}
           maxLength={14}
           onChange={(e) => setCode(e.target.value)}
-          aria-label="Код комнаты"
+          aria-label={say("Код комнаты", "Room code")}
         />
         <button className="soc-btn" disabled={busy || !code.trim()} type="submit">
-          Войти
+          {say("Войти", "Join")}
         </button>
       </form>
       {error && <p className="soc-error">{error}</p>}
@@ -252,18 +259,18 @@ function AddFriend() {
       <div className="soc-row">
         <input
           className="soc-input soc-mono"
-          placeholder="Код друга"
+          placeholder={say("Код друга", "Friend's code")}
           value={code}
           maxLength={8}
           onChange={(e) => setCode(e.target.value.toUpperCase())}
-          aria-label="Код друга"
+          aria-label={say("Код друга", "Friend's code")}
         />
         <button className="soc-btn" disabled={busy || code.trim().length < 8} type="submit">
-          <UserPlus size={14} /> Добавить
+          <UserPlus size={14} /> {say("Добавить", "Add")}
         </button>
       </div>
       {error && <p className="soc-error">{error}</p>}
-      {done && <p className="soc-ok">Заявка отправлена</p>}
+      {done && <p className="soc-ok">{say("Заявка отправлена", "Request sent")}</p>}
     </form>
   );
 }
@@ -284,25 +291,25 @@ function FriendList() {
       {error && <p className="soc-error">{error}</p>}
       {incoming.length > 0 && (
         <section>
-          <h2 className="soc-label">Заявки</h2>
+          <h2 className="soc-label">{say("Заявки", "Requests")}</h2>
           {incoming.map((p) => (
             <div key={p.id} className="soc-friend">
               <Avatar p={p} />
               <span className="soc-friend-text">
                 <span className="soc-friend-name">{displayName(p)}</span>
-                <span className="soc-friend-sub">хочет добавить вас</span>
+                <span className="soc-friend-sub">{say("хочет добавить вас", "wants to add you")}</span>
               </span>
-              <button className="soc-icon-btn accent" disabled={busy} onClick={() => void run(() => accept(p.id))} aria-label="Принять">
+              <button className="soc-icon-btn accent" disabled={busy} onClick={() => void run(() => accept(p.id))} aria-label={say("Принять", "Accept")}>
                 <Check size={16} />
               </button>
-              <button className="soc-icon-btn" disabled={busy} onClick={() => void run(() => removeFriend(p.id))} aria-label="Отклонить" title="Отклонить">
+              <button className="soc-icon-btn" disabled={busy} onClick={() => void run(() => removeFriend(p.id))} aria-label={say("Отклонить", "Decline")} title={say("Отклонить", "Decline")}>
                 <X size={16} />
               </button>
               <button
                 className="soc-icon-btn"
                 disabled={busy} onClick={() => void run(() => blockUser(p.id))}
-                aria-label="Заблокировать"
-                title="Заблокировать: заявок от этого человека больше не будет"
+                aria-label={say("Заблокировать", "Block")}
+                title={say("Заблокировать: заявок от этого человека больше не будет", "Block: no more requests from this person")}
               >
                 <Ban size={16} />
               </button>
@@ -312,9 +319,9 @@ function FriendList() {
       )}
 
       <section>
-        <h2 className="soc-label">Друзья</h2>
+        <h2 className="soc-label">{say("Друзья", "Friends")}</h2>
         {sorted.length === 0 && (
-          <p className="soc-hint soc-pad">Дайте другу свой код выше или введите его код: после подтверждения появится чат.</p>
+          <p className="soc-hint soc-pad">{say("Дайте другу свой код выше или введите его код: после подтверждения появится чат.", "Give a friend your code above or enter theirs: the chat appears once accepted.")}</p>
         )}
         {sorted.map((p) => {
           const np = p.now_playing;
@@ -331,17 +338,17 @@ function FriendList() {
                         <Music2 size={12} /> {np.title} — {np.artist}
                       </>
                     ) : online ? (
-                      "в сети"
+                      say("в сети", "online")
                     ) : (
-                      "не в сети"
+                      say("не в сети", "offline")
                     )}
                   </span>
                 </span>
                 {unread[p.id] ? <span className="soc-badge">{unread[p.id]}</span> : null}
               </button>
               {online && np?.room && (
-                <button className="soc-btn small" onClick={() => void joinRoom(np.room!)} title="Слушать вместе">
-                  <Headphones size={14} /> К нему
+                <button className="soc-btn small" disabled={busy} onClick={() => void run(() => joinRoom(np.room!))} title={say("Слушать вместе", "Listen together")}>
+                  <Headphones size={14} /> {say("К нему", "Join")}
                 </button>
               )}
             </div>
@@ -351,15 +358,15 @@ function FriendList() {
 
       {outgoing.length > 0 && (
         <section>
-          <h2 className="soc-label">Ждут ответа</h2>
+          <h2 className="soc-label">{say("Ждут ответа", "Waiting for an answer")}</h2>
           {outgoing.map((p) => (
             <div key={p.id} className="soc-friend">
               <Avatar p={p} />
               <span className="soc-friend-text">
                 <span className="soc-friend-name">{displayName(p)}</span>
-                <span className="soc-friend-sub">заявка отправлена</span>
+                <span className="soc-friend-sub">{say("заявка отправлена", "request sent")}</span>
               </span>
-              <button className="soc-icon-btn" disabled={busy} onClick={() => void run(() => removeFriend(p.id))} aria-label="Отменить заявку">
+              <button className="soc-icon-btn" disabled={busy} onClick={() => void run(() => removeFriend(p.id))} aria-label={say("Отменить заявку", "Cancel the request")}>
                 <X size={16} />
               </button>
             </div>
@@ -374,7 +381,7 @@ function ChatPlaceholder() {
   return (
     <div className="soc-empty soc-chat-empty">
       <Send size={28} strokeWidth={1.6} />
-      <p>Выберите друга, чтобы написать ему, поделиться треком или позвать слушать вместе.</p>
+      <p>{say("Выберите друга, чтобы написать ему, поделиться треком или позвать слушать вместе.", "Choose a friend to write to, share a song with or invite to listen together.")}</p>
     </div>
   );
 }
@@ -404,14 +411,16 @@ function Chat({ friendId }: { friendId: string }) {
   const submit = () => {
     const body = text.trim();
     if (!body) return;
-    void run(() => send(friendId, body)).then((ok) => ok && setText(""));
+    // Cleared at once: the next message may be typed while this one is on its way.
+    setText("");
+    void run(() => send(friendId, body)).then((ok) => ok || setText((now) => now || body));
   };
 
   return (
-    <section className="soc-chat" aria-label={`Чат с ${displayName(friend)}`}>
+    <section className="soc-chat" aria-label={`${say("Чат с", "Chat with")} ${displayName(friend)}`}>
       <header className="soc-chat-head">
         {isMobile && (
-          <button className="soc-icon-btn" onClick={() => setOpenChat(null)} aria-label="Назад">
+          <button className="soc-icon-btn" onClick={() => setOpenChat(null)} aria-label={say("Назад", "Back")}>
             <ArrowLeft size={18} />
           </button>
         )}
@@ -428,11 +437,11 @@ function Chat({ friendId }: { friendId: string }) {
             }
             void run(() => removeFriend(friendId)).then((ok) => ok && setOpenChat(null));
           }}
-          aria-label="Удалить из друзей"
-          title="Удалить из друзей"
+          aria-label={say("Удалить из друзей", "Remove from friends")}
+          title={say("Удалить из друзей", "Remove from friends")}
         >
           <UserMinus size={16} />
-          {armed && "Удалить?"}
+          {armed && say("Удалить?", "Remove?")}
         </button>
         {armed && (
           <button
@@ -440,15 +449,15 @@ function Chat({ friendId }: { friendId: string }) {
             onClick={() => {
               void run(() => blockUser(friendId)).then((ok) => ok && setOpenChat(null));
             }}
-            title="Удалить из друзей и не принимать заявки"
+            title={say("Удалить из друзей и не принимать заявки", "Remove and refuse further requests")}
           >
-            <Ban size={16} /> Заблокировать
+            <Ban size={16} /> {say("Заблокировать", "Block")}
           </button>
         )}
       </header>
 
       <div className="soc-messages" ref={listRef}>
-        {messages.length === 0 && <p className="soc-hint soc-pad">Сообщений пока нет.</p>}
+        {messages.length === 0 && <p className="soc-hint soc-pad">{say("Сообщений пока нет.", "No messages yet.")}</p>}
         {messages.map((m, i) => (
           <Bubble key={m.id} m={m} mine={m.sender === myId} prev={messages[i - 1]} onJoin={(c) => void run(() => joinRoom(c))} />
         ))}
@@ -461,7 +470,7 @@ function Chat({ friendId }: { friendId: string }) {
             disabled={!track || busy}
             onClick={() => track && void run(() => send(friendId, "", { track }))}
           >
-            <Music2 size={14} /> Поделиться треком
+            <Music2 size={14} /> {say("Поделиться треком", "Share the song")}
           </button>
           <button
             className="soc-btn small"
@@ -469,11 +478,11 @@ function Chat({ friendId }: { friendId: string }) {
             onClick={() =>
               void run(async () => {
                 const code = room?.host ? room.code : await useSocial.getState().createRoom();
-                await send(friendId, "Пойдём слушать вместе", { room: code });
+                await send(friendId, say("Пойдём слушать вместе", "Let's listen together"), { room: code });
               })
             }
           >
-            <Headphones size={14} /> Позвать слушать
+            <Headphones size={14} /> {say("Позвать слушать", "Invite to listen")}
           </button>
         </div>
         <form
@@ -485,13 +494,13 @@ function Chat({ friendId }: { friendId: string }) {
         >
           <input
             className="soc-input"
-            placeholder="Сообщение"
+            placeholder={say("Сообщение", "Message")}
             value={text}
             maxLength={2000}
             onChange={(e) => setText(e.target.value)}
-            aria-label="Сообщение"
+            aria-label={say("Сообщение", "Message")}
           />
-          <button className="soc-icon-btn accent" type="submit" disabled={busy || !text.trim()} aria-label="Отправить">
+          <button className="soc-icon-btn accent" type="submit" disabled={busy || !text.trim()} aria-label={say("Отправить", "Send")}>
             <Send size={16} />
           </button>
         </form>
@@ -526,10 +535,10 @@ function Bubble({ m, mine, prev, onJoin }: { m: Message; mine: boolean; prev?: M
         )}
         {m.room && !mine && (
           <button className="soc-btn small primary" onClick={() => onJoin(m.room!)}>
-            <Headphones size={14} /> Присоединиться
+            <Headphones size={14} /> {say("Присоединиться", "Join")}
           </button>
         )}
-        {m.room && mine && <span className="soc-hint soc-mono">комната {m.room}</span>}
+        {m.room && mine && <span className="soc-hint soc-mono">{say("комната", "room")} {m.room}</span>}
       </div>
     </>
   );

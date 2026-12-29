@@ -8,12 +8,14 @@ import { createClient, type RealtimeChannel, type SupabaseClient } from "@supaba
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { isTauri } from "../lib/tauriVanish";
-import { setTrackEndGuard, useAppStore } from "../store/useAppStore";
+import { isMobile } from "../lib/platform";
+import { onUserToggle, setTrackEndGuard, useAppStore } from "../store/useAppStore";
 import { useProgressStore } from "../store/useProgressStore";
 import type { Track } from "../types/music";
 import { DRIFT_SEC, guestStep, HOST_LOST_MS, HostClock, nextLead, PositionClock, SETTLE_MS } from "./roomSync";
 import { inFront, notify, useAlerts } from "./alerts";
 import { countUnread, loadSeen, markSeen } from "./seen";
+import { say } from "../i18n/say";
 
 interface Session {
   url: string;
@@ -59,6 +61,8 @@ export interface RoomMember {
   id: string;
   name: string;
   host: boolean;
+  /** A guest who paused for themselves. */
+  held?: boolean;
 }
 
 interface RoomState {
@@ -148,18 +152,34 @@ let roomEntries = 0;
 /** Channels still being closed: joining the same room before that would get the dying one. */
 let closing: Promise<unknown> = Promise.resolve();
 let stopRoomSync: (() => void) | null = null;
+/** What the guest listened to before the room: its queue and speed come back afterwards. */
+let ownMusic: { rate: number; queue: Track[]; index: number } | null = null;
+
+function giveBackOwnMusic() {
+  const own = ownMusic;
+  ownMusic = null;
+  if (!own) return;
+  const app = useAppStore.getState();
+  if (app.playback.playbackRate !== own.rate) void app.setPlaybackRate(own.rate);
+  const now = app.playback.track;
+  if (!own.queue.length || !now) return;
+  // The room's last song stays on; "next" goes on with the user's own list.
+  const at = own.queue.findIndex((t) => t.id === now.id);
+  const queue = at >= 0 ? own.queue : [...own.queue.slice(0, own.index + 1), now, ...own.queue.slice(own.index + 1)];
+  app.setQueue(queue, at >= 0 ? at : own.index + 1);
+}
 let stopPresence: (() => void) | null = null;
 
 const friendlyError = (e: unknown): string => {
   const msg = e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e);
   if (/relation .* does not exist|Could not find the (table|function)|PGRST20[25]/i.test(msg)) {
-    return "В проекте Supabase нет таблиц для друзей — выполните supabase/social.sql";
+    return say("В проекте Supabase нет таблиц для друзей — выполните supabase/social.sql", "The Supabase project has no tables for friends: run supabase/social.sql");
   }
-  if (/no user with this code/i.test(msg)) return "Нет пользователя с таким кодом";
-  if (/too many requests/i.test(msg)) return "Слишком много попыток. Попробуйте через час";
-  if (/too many messages/i.test(msg)) return "Слишком много сообщений подряд. Подождите минуту";
-  if (/own code/i.test(msg)) return "Это ваш собственный код";
-  if (/row-level security/i.test(msg)) return "Можно писать только друзьям";
+  if (/no user with this code/i.test(msg)) return say("Нет пользователя с таким кодом", "Nobody has this code");
+  if (/too many requests/i.test(msg)) return say("Слишком много попыток. Попробуйте через час", "Too many attempts. Try again in an hour");
+  if (/too many messages/i.test(msg)) return say("Слишком много сообщений подряд. Подождите минуту", "Too many messages at once. Wait a minute");
+  if (/own code/i.test(msg)) return say("Это ваш собственный код", "This is your own code");
+  if (/row-level security/i.test(msg)) return say("Можно писать только друзьям", "You can write only to friends");
   return msg;
 };
 
@@ -185,7 +205,7 @@ function snapshot(): PlayState {
   };
 }
 
-const myName = () => useSocial.getState().me?.name || "Гость";
+const myName = () => useSocial.getState().me?.name || say("Гость", "Guest");
 const cleanName = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 40) : "");
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
@@ -307,7 +327,7 @@ export const useSocial = create<SocialState>((set, get) => ({
           const me = session?.userId;
           if (eventType === "INSERT" && !f.accepted && f.addressee === me && f.requester) announceRequest(f.requester);
           if (eventType === "UPDATE" && f.accepted && f.requester === me && f.addressee) {
-            notify({ id: `info:${f.addressee}`, kind: "info", who: f.addressee, title: nameOf(f.addressee), body: "Заявка принята, теперь вы друзья" });
+            notify({ id: `info:${f.addressee}`, kind: "info", who: f.addressee, title: nameOf(f.addressee), body: say("Заявка принята, теперь вы друзья", "Request accepted: you are friends now") });
           }
         });
       })
@@ -349,10 +369,10 @@ export const useSocial = create<SocialState>((set, get) => ({
   },
 
   addFriend: async (code) => {
-    if (!client) throw new Error("Сначала войдите в синхронизацию");
+    if (!client) throw new Error(say("Сначала войдите в синхронизацию", "Sign in to sync first"));
     const r = await client.rpc("social_add_friend", { code });
     if (r.error) throw new Error(friendlyError(r.error));
-    if (!r.data) throw new Error("Нет пользователя с таким кодом");
+    if (!r.data) throw new Error(say("Нет пользователя с таким кодом", "Nobody has this code"));
     await refreshLinks();
   },
 
@@ -420,19 +440,20 @@ export const useSocial = create<SocialState>((set, get) => ({
     const code = newRoomCode();
     await enterRoom(code, true);
     // Another room was chosen meanwhile: do not hand out the code of one that never opened.
-    if (get().room?.code !== code) throw new Error("Комната не открылась: вы перешли в другую");
+    if (get().room?.code !== code) throw new Error(say("Комната не открылась: вы перешли в другую", "The room did not open: you went to another one"));
     return code;
   },
 
   joinRoom: async (typed) => {
     const code = normalizeRoomCode(typed);
-    if (!code) throw new Error("Код комнаты — 10 букв и цифр");
+    if (!code) throw new Error(say("Код комнаты — 10 букв и цифр", "A room code has 10 letters and digits"));
     await enterRoom(code, false);
   },
 
   leaveRoom: async () => {
     stopRoomSync?.();
     stopRoomSync = null;
+    giveBackOwnMusic();
     const closed = closeChannels();
     if (get().room) set({ room: null });
     void publishNowPlaying();
@@ -442,10 +463,10 @@ export const useSocial = create<SocialState>((set, get) => ({
 
 let seen: ReturnType<typeof loadSeen> | null = null;
 
-const nameOf = (id: string) => cleanName(useSocial.getState().profiles[id]?.name) || "Друг";
+const nameOf = (id: string) => cleanName(useSocial.getState().profiles[id]?.name) || say("Друг", "Friend");
 
 function announceRequest(who: string) {
-  notify({ id: `request:${who}`, kind: "request", who, title: nameOf(who), body: "Хочет добавить вас в друзья" });
+  notify({ id: `request:${who}`, kind: "request", who, title: nameOf(who), body: say("Хочет добавить вас в друзья", "Wants to add you as a friend") });
 }
 
 /** A new message: into the chat, and to the user unless they are looking at that chat. */
@@ -464,7 +485,7 @@ function receive(m: Message) {
     return;
   }
   useSocial.setState({ messages, unread: { ...st.unread, [m.sender]: (st.unread[m.sender] ?? 0) + 1 } });
-  const body = m.body || (m.room ? "Зовёт слушать вместе" : m.track ? `Трек: ${m.track.title}` : "");
+  const body = m.body || (m.room ? say("Зовёт слушать вместе", "Invites you to listen together") : m.track ? `${say("Трек", "Song")}: ${m.track.title}` : "");
   notify({ id: `message:${m.sender}`, kind: "message", who: m.sender, title: nameOf(m.sender), body });
 }
 
@@ -555,7 +576,7 @@ function closeChannels(): Promise<unknown> {
 function joined(ch: RealtimeChannel, again: () => void, lost: () => void) {
   let open = false;
   return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Комната не отвечает")), 10_000);
+    const timer = setTimeout(() => reject(new Error(say("Комната не отвечает", "The room does not answer"))), 10_000);
     ch.subscribe((status, err) => {
       if (status === "SUBSCRIBED") {
         clearTimeout(timer);
@@ -565,10 +586,10 @@ function joined(ch: RealtimeChannel, again: () => void, lost: () => void) {
       } else if (status === "CLOSED") {
         clearTimeout(timer);
         if (open) lost();
-        else reject(new Error("Комната закрылась"));
+        else reject(new Error(say("Комната закрылась", "The room has closed")));
       } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
         clearTimeout(timer);
-        reject(new Error(err?.message ? friendlyError(err) : "Не удалось подключиться к комнате"));
+        reject(new Error(err?.message ? friendlyError(err) : say("Не удалось подключиться к комнате", "Could not connect to the room")));
       }
     });
   });
@@ -592,7 +613,7 @@ async function reopenRoom(code: string, host: boolean) {
 
 async function enterRoom(code: string, host: boolean, back = false) {
   const st = useSocial.getState();
-  if (!client || !session) throw new Error("Сначала войдите в синхронизацию");
+  if (!client || !session) throw new Error(say("Сначала войдите в синхронизацию", "Sign in to sync first"));
   const sb = client;
   const leaving = back ? closeChannels() : st.leaveRoom();
   const mine = roomEntries;
@@ -618,7 +639,7 @@ async function enterRoom(code: string, host: boolean, back = false) {
   // its states do not say `req`.
   let oldHost = false;
   const ask: Pick<RealtimeChannel, "send"> = { send: (m) => (oldHost ? ch : req).send(m) };
-  const guest = host ? null : guestSync(ask, me);
+  const guest = host ? null : guestSync(ask, me, () => void announce());
   if (host) {
     req
       .on("broadcast", { event: "ping" }, ({ payload }) => {
@@ -635,11 +656,12 @@ async function enterRoom(code: string, host: boolean, back = false) {
   })
     .on("broadcast", { event: "pong" }, ({ payload }) => guest?.pong(payload))
     .on("presence", { event: "sync" }, () => showMembers());
+  const announce = () => ch.track({ name, host, held: useSocial.getState().room?.held === true });
   const showMembers = () => {
     const members: RoomMember[] = [];
-    for (const [id, metas] of Object.entries(ch.presenceState<{ name: string; host: boolean }>())) {
-      const meta = metas[0];
-      if (meta) members.push({ id, name: cleanName(meta.name) || "Без имени", host: meta.host === true });
+    for (const [id, metas] of Object.entries(ch.presenceState<{ name: string; host: boolean; held?: boolean }>())) {
+      const meta = metas[metas.length - 1]; // the newest: an old connection may still be listed
+      if (meta) members.push({ id, name: cleanName(meta.name) || say("Без имени", "No name"), host: meta.host === true, held: meta.held === true });
     }
     const lead = members.find((m) => m.host);
     useSocial.setState((s) =>
@@ -651,14 +673,14 @@ async function enterRoom(code: string, host: boolean, back = false) {
     const again = () => {
       if (!current()) return;
       // The server forgot us with the old connection.
-      void ch.track({ name, host });
+      void announce();
       if (guest) void ask.send({ type: "broadcast", event: "hello", payload: {} });
     };
     const lost = () => {
       if (current()) void reopenRoom(code, host);
     };
     await Promise.all([joined(ch, again, lost), joined(req, () => {}, lost)]);
-    if (current()) await ch.track({ name, host });
+    if (current()) await announce();
   } catch (e) {
     // Leaving removes the channels; when overtaken, whoever overtook us has done it.
     if (!current()) return;
@@ -713,7 +735,7 @@ function startHostSync(ch: RealtimeChannel): () => void {
  * Guest: keep our player where the host is. The host's state says where it was at a moment of
  * its own clock; once a second we work out where it is now and correct only a real difference.
  */
-export function guestSync(ch: Pick<RealtimeChannel, "send">, me: string) {
+export function guestSync(ch: Pick<RealtimeChannel, "send">, me: string, onHeld: (held: boolean) => void = () => {}) {
   const clock = new HostClock();
   let host: PlayState | null = null;
   let heardAt = 0;
@@ -722,11 +744,16 @@ export function guestSync(ch: Pick<RealtimeChannel, "send">, me: string) {
   let lead = 0.3;
   let learn = false;
   let asked = { id: "", at: 0 };
+  let pressedAt = 0;
 
   const want = () => (host ? targetPosition(host, Date.now() + clock.offset) : 0);
   const fresh = () => Date.now() - heardAt < HOST_LOST_MS;
-  const setHeld = (held: boolean) =>
-    useSocial.setState((s) => (s.room && s.room.held !== held ? { room: { ...s.room, held } } : s));
+  const setHeld = (held: boolean) => {
+    const room = useSocial.getState().room;
+    if (!room || room.held === held) return;
+    useSocial.setState({ room: { ...room, held } });
+    onHeld(held);
+  };
 
   const step = () => {
     const room = useSocial.getState().room;
@@ -756,6 +783,8 @@ export function guestSync(ch: Pick<RealtimeChannel, "send">, me: string) {
     if (act.do === "none") return;
     // Its version is still being looked up: asking again would start the wait over.
     if (act.do === "load" && asked.id === track.id && Date.now() - asked.at < 5000) return;
+    // Give the player time to start before pressing play again.
+    if (act.do === "play" && Date.now() - pressedAt < 3000) return;
     touchedAt = Date.now();
     if (act.do === "load" || act.do === "seek") {
       movedAt = touchedAt;
@@ -765,7 +794,10 @@ export function guestSync(ch: Pick<RealtimeChannel, "send">, me: string) {
       asked = { id: track.id, at: touchedAt };
       void app.playTrack(track, [track], act.at, { paused: !host.playing });
     } else if (act.do === "seek") void app.seekTo(act.at);
-    else void app.togglePlay();
+    else {
+      pressedAt = act.do === "play" ? touchedAt : 0;
+      void app.togglePlay("room");
+    }
   };
 
   return {
@@ -786,18 +818,27 @@ export function guestSync(ch: Pick<RealtimeChannel, "send">, me: string) {
       if (p?.to === me) clock.pong(Number(p.at), Number(p.hostAt), Date.now());
     },
     start(): () => void {
+      const app = useAppStore.getState();
+      // Coming back after a lost connection: what is on now is the room's, not the user's own.
+      ownMusic ??= { rate: app.playback.playbackRate || 1, queue: app.queue ?? [], index: app.queueIndex ?? 0 };
       const ping = () => void ch.send({ type: "broadcast", event: "ping", payload: { from: me, at: Date.now() } });
       const first = [0, 400, 800, 1200, 1600].map((ms) => setTimeout(ping, ms));
       const pings = setInterval(ping, 20_000);
       const steps = setInterval(step, 1000);
-      // The guest (or a phone call) paused: do not start the music again behind their back.
+      // The guest paused: do not start the music again behind their back.
+      onUserToggle((playing) => {
+        if (host?.playing || playing) setHeld(!playing);
+      });
+      // A phone also pauses by itself, for a call or another app's sound. On a computer the
+      // music only stops by itself when the song ended or stalled: that is not a pause.
       const unsub = useProgressStore.subscribe((p, prev) => {
-        if (p.isPlaying === prev.isPlaying || !host) return;
+        if (!isMobile || p.isPlaying === prev.isPlaying || !host) return;
         if (p.isPlaying) {
           setHeld(false);
           return;
         }
-        const ended = p.duration > 0 && p.currentTime > p.duration - 2;
+        const at = Math.max(p.currentTime, prev.currentTime);
+        const ended = (p.duration > 0 && at > p.duration - 5) || p.currentTime < 1;
         if (host.playing && !ended && !p.isBuffering && Date.now() - touchedAt > 1500) setHeld(true);
       });
       // The host picks the next track: our own queue and radio stay out of it.
@@ -807,6 +848,7 @@ export function guestSync(ch: Pick<RealtimeChannel, "send">, me: string) {
         clearInterval(pings);
         clearInterval(steps);
         unsub();
+        onUserToggle(null);
         setTrackEndGuard(null);
       };
     },

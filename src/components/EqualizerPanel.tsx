@@ -247,6 +247,9 @@ export const EqualizerPanel: React.FC = () => {
               </button>
               <button
                 type="button"
+                role="switch"
+                aria-checked={eq.enabled}
+                aria-label={t.tipEqualizer}
                 className={`switch ${eq.enabled ? "on" : ""}`}
                 onClick={() => setField({ enabled: !eq.enabled })}
                 title={eq.enabled ? t.tipEqDisable : t.tipEqEnable}
@@ -364,7 +367,7 @@ export const EqualizerPanel: React.FC = () => {
             </div>
 
             <button
-              className={`chrome-pill ${eq.limiter && eq.enabled ? "on" : ""}`}
+              className={`chrome-pill ${eq.limiter ? "on" : ""}`}
               style={{ height: 30, fontSize: 11.5 }}
               onClick={() => setField({ limiter: !eq.limiter })}
               title={

@@ -106,7 +106,12 @@ pub fn run() {
     smtc::set_app_id("com.vanishsound.app");
     #[cfg(target_os = "linux")]
     prepare_display();
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    let builder = tauri::Builder::default();
+    // First of all: a second copy would play over this one and save its own, older library over
+    // the user's. Starting the app again shows the window of the one that runs (in the tray, say).
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _dir| desktop::show_main(app)));
+    let builder = builder.plugin(tauri_plugin_opener::init());
     // Android: the hidden YouTube Music view behind the app (ytm/host.rs).
     #[cfg(mobile)]
     let builder = builder.plugin(ytm::host::plugin()).plugin(tauri_plugin_deep_link::init());

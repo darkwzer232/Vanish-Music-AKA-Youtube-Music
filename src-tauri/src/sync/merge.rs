@@ -11,7 +11,7 @@ pub const MAX_SEARCH_HISTORY: usize = 20;
 
 /// Settings that belong to one device (keys, window position, tray, Discord, the sync setup).
 pub const LOCAL_SETTINGS: &[&str] =
-    &["hotkeys", "island", "minimizeToTray", "memorySaver", "motion", "gameMode", "discordRpc", "discordClientId", "syncUrl", "syncKey"];
+    &["hotkeys", "island", "minimizeToTray", "memorySaver", "motion", "particles", "uiScale", "gameMode", "discordRpc", "discordClientId", "syncUrl", "syncKey"];
 
 /// Generic merge: equal sides, or one side unchanged, settle it; objects merge key by key;
 /// anything else that changed on both sides keeps the local value.
@@ -58,7 +58,9 @@ pub fn merge_value(base: Option<&Value>, local: &Value, remote: &Value) -> Value
 }
 
 /// Three-way merge of a list of items with an identity (tracks by id, playlists by id).
-/// Local order is kept; items added on the other device go to the front, as new items do here.
+/// One side unchanged settles it, order included. When both changed, the account's order is the
+/// frame and what is new here goes after its neighbour, so every device ends with the same list:
+/// each keeping its own order, two of them would write over each other for ever.
 pub fn merge_list(
     base: Option<&[Value]>,
     local: &[Value],
@@ -66,34 +68,46 @@ pub fn merge_list(
     key: &dyn Fn(&Value) -> Option<String>,
     item: &dyn Fn(Option<&Value>, &Value, &Value) -> Value,
 ) -> Vec<Value> {
+    match base {
+        Some(b) if b == local => return remote.to_vec(),
+        Some(b) if b == remote => return local.to_vec(),
+        _ if local == remote => return local.to_vec(),
+        _ => {}
+    }
     let find = |list: &[Value], k: &str| list.iter().find(|v| key(v).as_deref() == Some(k)).cloned();
     let base_keys: HashSet<String> = base.unwrap_or(&[]).iter().filter_map(|v| key(v)).collect();
     let local_keys: HashSet<String> = local.iter().filter_map(|v| key(v)).collect();
-
+    let remote_keys: HashSet<String> = remote.iter().filter_map(|v| key(v)).collect();
 
     // Removed here: gone, unless the other device changed it meanwhile.
     let changed = |v: &Value, k: &str| base.and_then(|b| find(b, k)).as_ref() != Some(v);
-    let mut added: Vec<Value> = remote
-        .iter()
-        .filter(|v| key(v).is_some_and(|k| !local_keys.contains(&k) && (!base_keys.contains(&k) || changed(v, &k))))
-        .cloned()
-        .collect();
-    let mut seen: HashSet<String> = added.iter().filter_map(|v| key(v)).collect();
-    for lv in local {
-        let Some(k) = key(lv) else { continue };
+    let mut out: Vec<Value> = Vec::new();
+    let mut seen = HashSet::new();
+    for rv in remote {
+        let Some(k) = key(rv) else { continue };
         if !seen.insert(k.clone()) {
             continue;
         }
-        let bv = base.and_then(|b| find(b, &k));
-        match remote.iter().find(|v| key(v).as_deref() == Some(k.as_str())) {
-            Some(rv) => added.push(item(bv.as_ref(), lv, rv)),
-            // removed on the other device: drop it unless it was new or changed here
-
-            None if bv.as_ref() == Some(lv) => {}
-            None => added.push(lv.clone()),
+        if local_keys.contains(&k) {
+            if let Some(lv) = find(local, &k) {
+                out.push(item(base.and_then(|b| find(b, &k)).as_ref(), &lv, rv));
+            }
+        } else if !base_keys.contains(&k) || changed(rv, &k) {
+            out.push(rv.clone());
         }
     }
-    added
+    let mut after = 0;
+    for lv in local {
+        let Some(k) = key(lv) else { continue };
+        if let Some(at) = out.iter().position(|v| key(v).as_deref() == Some(k.as_str())) {
+            after = at + 1;
+        } else if !remote_keys.contains(&k) && changed(lv, &k) {
+            // New here, or changed here after the other device removed it.
+            out.insert(after, lv.clone());
+            after += 1;
+        }
+    }
+    out
 }
 
 fn track_id(v: &Value) -> Option<String> {
@@ -132,7 +146,8 @@ fn history(base: Option<&[Value]>, local: &[Value], remote: &[Value]) -> Vec<Val
     };
     let (l, r) = (kept(local, remote), kept(remote, local));
     let mut all: Vec<&Value> = l.iter().chain(&r).collect();
-    all.sort_by_key(|v| std::cmp::Reverse(at(v)));
+    // The id settles a tie: both devices must come to the same order.
+    all.sort_by_cached_key(|v| (std::cmp::Reverse(at(v)), id(v)));
     let mut seen = HashSet::new();
     all.into_iter()
         .filter(|v| seen.insert(v.pointer("/track/id").and_then(Value::as_str).unwrap_or("").to_string()))
@@ -220,7 +235,51 @@ mod tests {
         let remote = json!({ "favorites": [t("d"), t("a")] }); // liked d, unliked b on the phone
         let m = merge_library(Some(&base), &local, &remote);
         let ids: Vec<_> = m["favorites"].as_array().unwrap().iter().map(|v| v["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["d", "c", "a"]);
+        assert_eq!(ids, ["c", "d", "a"]);
+    }
+
+    /// Runs the devices in turn until nobody has anything to write, as sync does.
+    fn settle(base: &Value, devices: &mut [Value], server: &mut Value) -> usize {
+        let mut bases = vec![base.clone(); devices.len()];
+        let mut writes = 0;
+        for round in 0..20 {
+            let mut quiet = true;
+            for (d, b) in devices.iter_mut().zip(&mut bases) {
+                let m = merge_library(Some(b), d, server);
+                if m != *server {
+                    *server = m.clone();
+                    writes += 1;
+                    quiet = false;
+                }
+                (*d, *b) = (m.clone(), m);
+            }
+            if quiet && round > 0 {
+                return writes;
+            }
+        }
+        panic!("the devices never agree");
+    }
+
+    #[test]
+    fn devices_come_to_the_same_order_and_stop_writing() {
+        let lib = |fav: &[&str], pl: &[&str], found: &[&str]| {
+            let ts = |ids: &[&str]| ids.iter().map(|i| t(i)).collect::<Vec<_>>();
+            json!({ "favorites": ts(fav), "playlists": [{ "id": "p", "tracks": ts(pl) }], "history": [], "searchHistory": found })
+        };
+        let order = |v: &Value| v.as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap().to_string()).collect::<String>();
+        let base = lib(&["a", "b"], &["a", "b"], &["one", "two"]);
+        // One device adds a song to the end of a playlist: it stays at the end on both.
+        let (mut devices, mut server) = ([lib(&["a", "b"], &["a", "b", "x"], &["two", "one"]), base.clone()], base.clone());
+        assert_eq!(settle(&base, &mut devices, &mut server), 1);
+        assert_eq!(order(&devices[1]["playlists"][0]["tracks"]), "abx");
+        assert_eq!(devices[1]["searchHistory"], json!(["two", "one"]));
+        // Both changed the same lists.
+        let mut devices = [lib(&["x", "a", "b"], &["a", "b", "x"], &["two", "one"]), lib(&["y", "b"], &["b", "a", "y"], &["three", "one", "two"])];
+        let mut server = base.clone();
+        assert!(settle(&base, &mut devices, &mut server) <= 3);
+        assert_eq!(devices[0], devices[1]);
+        assert_eq!(order(&server["favorites"]).len(), 3);
+        assert_eq!(order(&server["playlists"][0]["tracks"]).len(), 4);
     }
 
     #[test]
@@ -229,7 +288,7 @@ mod tests {
         let remote = json!({ "favorites": [t("b")], "playlists": [], "history": [], "searchHistory": ["X", "y"] });
         let m = merge_library(None, &local, &remote);
         assert_eq!(m["favorites"].as_array().unwrap().len(), 2);
-        assert_eq!(m["searchHistory"], json!(["y", "x"]));
+        assert_eq!(m["searchHistory"], json!(["x", "y"]));
     }
 
     #[test]

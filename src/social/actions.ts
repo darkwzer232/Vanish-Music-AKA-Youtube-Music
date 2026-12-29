@@ -1,6 +1,7 @@
 import { useAppStore } from "../store/useAppStore";
 import { useAlerts } from "./alerts";
 import { useSocial } from "./social";
+import { say } from "../i18n/say";
 
 /** Friends are loaded a moment after start; a tapped notification can be what started the app. */
 async function ready(): Promise<boolean> {
@@ -21,10 +22,10 @@ export async function runAction(action: string, who: string) {
   try {
     if (action === "accept" && link && !link.accepted && link.requester === who) {
       await st.accept(who);
-      toast(`${st.profiles[who]?.name || "Друг"} теперь у вас в друзьях`, "accent");
+      toast(`${st.profiles[who]?.name || say("Друг", "Friend")} ${say("теперь у вас в друзьях", "is now your friend")}`, "accent");
     } else if (action === "decline" && link && !link.accepted && link.requester === who) {
       await st.removeFriend(who);
-      toast("Заявка отклонена");
+      toast(say("Заявка отклонена", "Request declined"));
     } else if (action === "open") {
       useAppStore.getState().setTab("friends");
       if (link?.accepted) st.setOpenChat(who);

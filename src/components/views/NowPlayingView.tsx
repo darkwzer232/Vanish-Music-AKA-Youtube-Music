@@ -78,7 +78,7 @@ export const NowPlayingView: React.FC = () => {
       {/* Pinned Left Artwork Stage with Apple-Music Play/Pause Breathing Scale */}
       <div className="np-left">
         <motion.div
-          className="np-art-stage"
+          className={`np-art-stage ${playback.isPlaying ? "" : "resting"}`}
           animate={{ scale: playback.isPlaying ? 1 : 0.93 }}
           transition={{ type: "spring", stiffness: 260, damping: 24 }}
         >

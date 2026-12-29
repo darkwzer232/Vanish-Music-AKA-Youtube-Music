@@ -24,9 +24,18 @@ export function CustomStyleEditor({ value, isEn, onChange }: Props) {
   const [code, setCode] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
+  /** Shown but not saved yet. */
+  const pending = useRef<(() => void) | null>(null);
 
   useEffect(() => setT(cleanCustom(value)), [value]);
-  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  // Leaving the page at once must not lose the last change.
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+      pending.current?.();
+    },
+    []
+  );
 
   const update = (patch: Partial<CustomTheme>) => {
     const next = cleanCustom({ ...t, ...patch });
@@ -37,7 +46,11 @@ export function CustomStyleEditor({ value, isEn, onChange }: Props) {
     root.setAttribute("data-corners", next.corners);
     for (const [k, v] of Object.entries(customVars(next))) root.style.setProperty(k, v);
     if (timer.current) clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => onChange(next), 300);
+    pending.current = () => {
+      pending.current = null;
+      onChange(next);
+    };
+    timer.current = window.setTimeout(() => pending.current?.(), 300);
   };
 
   const flash = (text: string) => {

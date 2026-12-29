@@ -270,7 +270,7 @@ pub fn island_set_ignore(app: AppHandle, island: State<'_, Island>, ignore: bool
 /// Buttons on the island: handled by the main window's store (play, next, favourite…).
 #[tauri::command]
 pub fn island_action(app: AppHandle, action: String) {
-    const KNOWN: [&str; 6] = ["show_main", "open_lyrics", "play_pause", "next", "prev", "toggle_favorite"];
+    const KNOWN: [&str; 7] = ["toggle_pin", "show_main", "open_lyrics", "play_pause", "next", "prev", "toggle_favorite"];
     if !KNOWN.contains(&action.as_str()) {
         return;
     }

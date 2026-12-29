@@ -22,6 +22,8 @@ pub struct Snapshot {
     /// Paused by the system (a call, another app's sound), not by a script on the page.
     pub system_pause: bool,
     pub ended: bool,
+    /// YouTube refuses to play this video (removed, blocked here, for adults only).
+    pub unavailable: bool,
     pub ad_skipped: bool,
     pub ads_hit: u32,
     pub video_id: String,
@@ -52,6 +54,8 @@ pub enum Action {
     ApplyEq,
     /// The expected track finished (or YTM autoplayed another one): go to the next track.
     Ended,
+    /// The expected track cannot be played at all: say so and go to the next one.
+    Unavailable,
     /// A media key or the Windows media overlay: play, pause, next_track, prev_track.
     Media(String),
     /// Ads stripped or skipped since the last tick.
@@ -111,6 +115,7 @@ pub struct Controller {
     pub page_video_id: String,
     confirmed: String,
     unexpected_pause_ticks: u32,
+    refused_ticks: u32,
     last_toggle_ms: u64,
     last_seek_ms: u64,
     last_seek_target: f64,
@@ -141,6 +146,7 @@ impl Default for Controller {
             page_video_id: String::new(),
             confirmed: String::new(),
             unexpected_pause_ticks: 0,
+            refused_ticks: 0,
             last_toggle_ms: 0,
             last_seek_ms: 0,
             last_seek_target: 0.0,
@@ -164,6 +170,7 @@ impl Controller {
         self.interruption = None;
         self.confirmed.clear();
         self.last_ended_key.clear();
+        self.refused_ticks = 0;
         self.unexpected_pause_ticks = 0;
         self.playing = autoplay;
         self.last_switch_ms = now;
@@ -172,6 +179,23 @@ impl Controller {
         self.progressed = false;
         self.stall_ticks = 0;
         self.stall_retries = 0;
+    }
+
+    /// The current track ended, was reported, and neither a seek nor another track came since.
+    pub fn over(&self) -> bool {
+        !self.last_ended_key.is_empty()
+    }
+
+    pub fn switched_ago(&self, now: u64) -> u64 {
+        now.saturating_sub(self.last_switch_ms)
+    }
+
+    /// The page is about to be left: go on from here afterwards.
+    pub fn keep_place(&mut self, at: f64) {
+        self.position = at;
+        if let Some(p) = self.pending.as_mut() {
+            p.start_sec = at;
+        }
     }
 
     /// This is still the current track (a late callback must not bring back an older one).
@@ -400,7 +424,7 @@ impl Controller {
             self.last_switch_ms
         );
         if (ended_expected || rogue_autoplay) && self.last_ended_key != key {
-            self.last_ended_key = key;
+            self.last_ended_key.clone_from(&key);
             // Hold the page until the UI picks the next track: otherwise YouTube Music's own
             // autoplay keeps playing when the queue is over. The next play_track resumes.
             self.playing = false;
@@ -409,6 +433,20 @@ impl Controller {
             }
             actions.push(Action::Pause);
             actions.push(Action::Ended);
+        }
+        // A few ticks in a row: while a page changes songs its answer may be about the other one.
+        if snap.unavailable && self.playing && !switching && !expected.is_empty() && snap.video_id == expected {
+            self.refused_ticks += 1;
+            if self.refused_ticks == 4 {
+                self.last_ended_key = key;
+                self.playing = false;
+                if let Some(p) = self.pending.as_mut() {
+                    p.autoplay = false;
+                }
+                actions.push(Action::Unavailable);
+            }
+        } else {
+            self.refused_ticks = 0;
         }
 
         (
@@ -424,6 +462,34 @@ mod tests {
 
     fn snap(video_id: &str) -> Snapshot {
         Snapshot { video_id: video_id.into(), has_eq: true, duration: 200.0, ..Default::default() }
+    }
+
+    #[test]
+    fn a_song_youtube_refuses_is_reported_once() {
+        let mut c = Controller::default();
+        c.on_play_track("abc", 0.0, true, 0);
+        let refused = Snapshot { unavailable: true, paused: true, ..snap("abc") };
+        let told = (0..20).filter(|i| c.on_snapshot(&refused, 3000 + i * 450).1.contains(&Action::Unavailable)).count();
+        assert_eq!(told, 1);
+        // The answer about the song before says nothing about this one.
+        c.on_play_track("def", 0.0, true, 60_000);
+        assert!((0..20).all(|i| !c.on_snapshot(&refused, 60_100 + i * 450).1.contains(&Action::Unavailable)));
+    }
+
+    #[test]
+    fn a_replayed_last_song_ends_again() {
+        let mut c = Controller::default();
+        let playing = Snapshot { is_playing: true, current_time: 10.0, ..snap("abc") };
+        let end = Snapshot { ended: true, paused: true, current_time: 200.0, ..snap("abc") };
+        c.on_play_track("abc", 0.0, true, 0);
+        c.on_snapshot(&playing, 3000);
+        assert!(!c.over());
+        assert!(c.on_snapshot(&end, 9000).1.contains(&Action::Ended));
+        assert!(c.over());
+        c.on_play_track("abc", 0.0, true, 20_000);
+        assert!(!c.over());
+        c.on_snapshot(&playing, 24_000);
+        assert!(c.on_snapshot(&end, 30_000).1.contains(&Action::Ended));
     }
 
     #[test]

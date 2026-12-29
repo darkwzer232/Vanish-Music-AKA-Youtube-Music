@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { X, GripVertical, Trash2, Play, ListMusic } from "lucide-react";
+import { trackCount } from "../lib/format";
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../i18n/translations";
@@ -160,7 +161,7 @@ export const QueueDrawer: React.FC = () => {
               }}
             >
               <span>
-                {queue.length} {t.tracksCount}
+                {trackCount(queue.length, t.tracksCount === "tracks")}
               </span>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                 <Play size={10} /> #{queueIndex + 1}

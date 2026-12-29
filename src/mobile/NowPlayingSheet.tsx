@@ -18,12 +18,14 @@ import {
   SkipForward,
   SlidersHorizontal,
 } from "lucide-react";
+import { Particles } from "../components/Particles";
 import { useAppStore } from "../store/useAppStore";
 import { useProgressStore } from "../store/useProgressStore";
 import { formatTime } from "../lib/format";
 import { Img } from "./components";
 import { LiveLine, LiveMeter } from "../components/Live";
 import { pokePulse } from "../lib/pulse";
+import { useLyricAutoScroll } from "../lib/useLyricAutoScroll";
 import { useSmoothProgress } from "./progress";
 import { useBackLayer } from "./backStack";
 import { useStrings } from "./strings";
@@ -94,6 +96,7 @@ const PlayerBody: React.FC<Props> = ({ onClose, lyricsMode, setLyricsMode, onQue
       dragElastic={{ top: 0, bottom: 1 }}
       onDragEnd={onDragEnd}
     >
+      <Particles place="back" />
       <div className="m-player-top" onPointerDown={startDrag}>
         <button className="m-icon-btn" aria-label={m.minimize} onClick={onClose}>
           <ChevronDown size={26} />
@@ -112,7 +115,7 @@ const PlayerBody: React.FC<Props> = ({ onClose, lyricsMode, setLyricsMode, onQue
       {lyricsMode ? (
         <LyricsPanel />
       ) : (
-        <div className="m-player-art-wrap" onPointerDown={startDrag}>
+        <div className={`m-player-art-wrap ${isPlaying ? "" : "resting"}`} onPointerDown={startDrag}>
           <Img src={track?.thumbnail} size={720} className="m-player-art" eager />
           <LiveMeter className="m-player-meter" hang gap={4} bar={4} />
         </div>
@@ -324,15 +327,8 @@ const LyricsPanel: React.FC = () => {
   const loading = useAppStore((s) => s.lyricsLoading);
   const active = useAppStore((s) => s.activeLyricIndex);
   const seekTo = useAppStore((s) => s.seekTo);
-  const boxRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const box = boxRef.current;
-    const el = box?.querySelector<HTMLElement>(".m-lyric.active");
-    if (!box || !el) return;
-    const top = el.offsetTop - box.clientHeight / 2 + el.clientHeight / 2;
-    box.scrollTo({ top, behavior: "smooth" });
-  }, [active, lyrics]);
+  const activeRef = useRef<HTMLButtonElement | null>(null);
+  useLyricAutoScroll(activeRef, active, Boolean(lyrics));
 
   let body: React.ReactNode;
   if (loading) body = <div className="m-lyrics-note">{t.lyricsLoading}</div>;
@@ -340,6 +336,7 @@ const LyricsPanel: React.FC = () => {
     body = lyrics.synced.map((line, idx) => (
       <button
         key={`${line.timeMs}_${idx}`}
+        ref={idx === active ? activeRef : undefined}
         className={`m-lyric ${idx === active ? "active" : ""} ${idx < active ? "past" : ""}`}
         onClick={() => void seekTo(line.timeMs / 1000)}
       >
@@ -357,7 +354,7 @@ const LyricsPanel: React.FC = () => {
     );
 
   return (
-    <div ref={boxRef} className="m-lyrics" aria-label={m.nowPlayingFrom}>
+    <div className="m-lyrics" aria-label={m.nowPlayingFrom}>
       {body}
     </div>
   );

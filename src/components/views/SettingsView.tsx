@@ -24,6 +24,7 @@ import { LoginHandoff } from "./LoginHandoff";
 import type { AppSettings } from "../../types/music";
 import { THEMES, withThemeReveal, fontFace } from "../../lib/themes";
 import { CustomStyleEditor } from "./CustomStyleEditor";
+import { EffectsSettings } from "./EffectsSettings";
 import { TextField } from "../TextField";
 
 
@@ -335,6 +336,8 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
 
+        <EffectsSettings settings={settings} isEn={isEn} change={change} Switch={Switch} />
+
         <div className="setting-row">
           <span className="setting-label">{t.languageLabel}</span>
           <select
@@ -377,10 +380,10 @@ export const SettingsView: React.FC = () => {
               changeIsland({ position: e.target.value })
             }
           >
-            <option value="top-center">Top Center</option>
-            <option value="top-left">Top Left</option>
-            <option value="top-right">Top Right</option>
-            <option value="bottom-center">Bottom Center</option>
+            <option value="top-center">{isEn ? "Top, center" : "Сверху по центру"}</option>
+            <option value="top-left">{isEn ? "Top left" : "Сверху слева"}</option>
+            <option value="top-right">{isEn ? "Top right" : "Сверху справа"}</option>
+            <option value="bottom-center">{isEn ? "Bottom, center" : "Снизу по центру"}</option>
           </select>
         </div>
 
@@ -500,12 +503,12 @@ export const SettingsView: React.FC = () => {
         </div>
         {(
           [
-            ["playPause", "Play / Pause"],
-            ["nextTrack", "Next Track"],
-            ["prevTrack", "Previous Track"],
-            ["toggleIsland", "Toggle Dynamic Island"],
-            ["volumeUp", "Volume Up"],
-            ["volumeDown", "Volume Down"],
+            ["playPause", isEn ? "Play / pause" : "Играть / пауза"],
+            ["nextTrack", isEn ? "Next track" : "Следующий трек"],
+            ["prevTrack", isEn ? "Previous track" : "Предыдущий трек"],
+            ["toggleIsland", isEn ? "Show / hide Dynamic Island" : "Показать / скрыть Dynamic Island"],
+            ["volumeUp", isEn ? "Volume up" : "Громче"],
+            ["volumeDown", isEn ? "Volume down" : "Тише"],
           ] as [keyof AppSettings["hotkeys"], string][]
         ).map(([key, label]) => (
           <div key={key} className="setting-row">
@@ -612,7 +615,7 @@ export const SettingsView: React.FC = () => {
           </button>
           {updateInfo?.hasUpdate && (
             <button className="btn-ghost" disabled={updateProgress !== null} onClick={() => void useAppStore.getState().installUpdate()}>
-              <Download size={14} /> {updateProgress === null ? "Обновить" : `${Math.round(updateProgress * 100)}%`}
+              <Download size={14} /> {updateProgress === null ? (isEn ? "Update" : "Обновить") : `${Math.round(updateProgress * 100)}%`}
             </button>
           )}
         </div>

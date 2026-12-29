@@ -161,6 +161,8 @@ pub async fn search_songs(app: &AppHandle, language: &str, query: &str) -> Resul
     Api::new(app, language).search_filtered(query, SONGS_FILTER).await
 }
 
+const MAX_PLAYLIST_PAGES: usize = 50;
+
 impl Api {
     pub async fn search_filtered(&self, query: &str, filter: &str) -> Result<Vec<Track>, String> {
         let q = query.trim();
@@ -178,6 +180,23 @@ impl Api {
             uploaded: d.to_string(),
             by_listener: text("/videoDetails/musicVideoType") == Some("MUSIC_VIDEO_TYPE_UGC"),
         }))
+    }
+
+    /// A long playlist comes in pages of about a hundred songs: read on to its end.
+    async fn rest_of_playlist(&self, first: &Value, tracks: &mut Vec<Track>) {
+        let mut seen: std::collections::HashSet<String> = tracks.iter().map(|t| t.id.clone()).collect();
+        let mut next = parse::next_page(first);
+        for _ in 0..MAX_PLAYLIST_PAGES {
+            let Some(token) = next.take() else { return };
+            // What came so far is better than nothing.
+            let Ok(raw) = self.post("browse", json!({ "continuation": token })).await else { return };
+            let (more, after) = parse::parse_page(&raw);
+            if more.is_empty() {
+                return;
+            }
+            tracks.extend(more.into_iter().filter(|t| seen.insert(t.id.clone())));
+            next = after;
+        }
     }
 
     #[cfg(test)]
@@ -199,7 +218,11 @@ pub async fn yt_collection(app: AppHandle, language: String, browse_id: String, 
     let id = browse_id.trim().to_owned();
     let normalized = if kind == "playlist" && !["VL", "MP", "FE"].iter().any(|p| id.starts_with(p)) { format!("VL{id}") } else { id.clone() };
     let detail = match api.post("browse", json!({ "browseId": normalized })).await {
-        Ok(raw) => Some(parse::parse_collection(&id, &kind, &raw)),
+        Ok(raw) => {
+            let mut detail = parse::parse_collection(&id, &kind, &raw);
+            api.rest_of_playlist(&raw, &mut detail.tracks).await;
+            Some(detail)
+        }
         Err(_) => None,
     };
     // Dynamic mixes (RDTMAK…, RDAMPL…, RDCLAK…) come back empty from browse: read them as a queue.
@@ -310,7 +333,7 @@ pub async fn yt_account(app: AppHandle, language: String) -> Result<Account, Str
         Ok(raw) => parse::parse_account(&raw),
         Err(_) => (None, None),
     };
-    let account_name = Some(name.unwrap_or_else(|| "Google Account".into()));
+    let account_name = name; // unknown: the UI says "signed in" in its own language
     crate::ytm::set_account(&app, account_name.clone(), avatar.clone());
     Ok(Account { logged_in: true, account_name, account_avatar: avatar })
 }

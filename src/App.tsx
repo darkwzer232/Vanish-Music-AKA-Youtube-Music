@@ -6,6 +6,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useProgressStore } from "./store/useProgressStore";
 import { TitleBar } from "./components/TitleBar";
 import { MusicField } from "./components/Live";
+import { Particles } from "./components/Particles";
 import { Sidebar } from "./components/Sidebar";
 import { PlayerBar } from "./components/PlayerBar";
 import { MobileNav } from "./components/MobileNav";
@@ -26,7 +27,6 @@ import { FriendsView } from "./components/views/FriendsView";
 import { SocialBoot } from "./social/SocialBoot";
 import { FxBackdrop } from "./components/FxBackdrop";
 import { KaraokeMode } from "./components/KaraokeMode";
-import type { NavTab } from "./types/music";
 
 // The phone UI is its own tree (and its own CSS chunk), loaded only on Android.
 const MobileApp = lazy(() => import("./mobile/MobileApp"));
@@ -41,6 +41,7 @@ export const App: React.FC = () => (
     ) : (
       <DesktopApp />
     )}
+    <Particles place="front" />
     <KaraokeMode />
     <SocialBoot />
   </>
@@ -111,7 +112,12 @@ const DesktopApp: React.FC = () => {
         s.setFocusMode(!(s.focusMode && s.activeTab === "now-playing"));
       } else if (e.code === "Escape") {
         const s = useAppStore.getState();
-        if (s.focusMode && !s.queueOpen && !s.eqOpen && !s.karaokeOpen) s.setFocusMode(false);
+        // What lies on top goes first; karaoke listens for itself.
+        if (s.karaokeOpen) return;
+        if (s.authModalOpen) s.setAuthModalOpen(false);
+        else if (s.eqOpen) s.setEqOpen(false);
+        else if (s.queueOpen) s.setQueueOpen(false);
+        else if (s.focusMode) s.setFocusMode(false);
       } else if (e.code === "KeyQ") {
         setQueueOpen(!queueOpen);
       } else if (e.code === "KeyE") {
@@ -124,19 +130,22 @@ const DesktopApp: React.FC = () => {
 
   // Each tab keeps its own scroll position; a tab seen for the first time starts at the top.
   const stageRef = useRef<HTMLElement | null>(null);
-  const scrollByTab = useRef<Partial<Record<NavTab, number>>>({});
-  const tabRef = useRef(activeTab);
-  tabRef.current = activeTab;
+  const scrollByTab = useRef<Record<string, number>>({});
+  const collectionId = useAppStore((s) => s.activeCollection?.id ?? "");
+  const place = activeTab === "collection" ? `collection:${collectionId}` : activeTab;
+  const tabRef = useRef(place);
+  tabRef.current = place;
   useLayoutEffect(() => {
     const el = stageRef.current;
-    if (el) el.scrollTop = scrollByTab.current[activeTab] ?? 0;
-  }, [activeTab]);
+    if (el) el.scrollTop = scrollByTab.current[place] ?? 0;
+  }, [place]);
 
   return (
     <div className={`app-shell ${focusMode && activeTab === "now-playing" ? "focus" : ""}`}>
       <div className="ambient-canvas" aria-hidden="true">
         <MusicField />
       </div>
+      <Particles place="back" />
 
       <Sidebar />
       <TitleBar />

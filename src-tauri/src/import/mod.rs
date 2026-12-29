@@ -269,14 +269,28 @@ pub async fn import_match(
         };
         send("matching", 0, (0, 0, 0));
         let (search_app, lang) = (app.clone(), language.clone());
+        let failed = Arc::new(AtomicUsize::new(0));
+        let (count_failed, search_stop) = (failed.clone(), stop.clone());
         let search = move |q: matcher::Query| {
             let (app, lang) = (search_app.clone(), lang.clone());
+            let (failed, stop) = (count_failed.clone(), search_stop.clone());
             async move {
-                if q.songs_only {
-                    crate::innertube::search_songs(&app, &lang, &q.text).await
-                } else {
-                    crate::innertube::search_tracks(&app, &lang, &q.text).await
+                // The connection or YouTube Music may fail for a while: that is not "no such song".
+                for wait in [1, 4, 10, 0] {
+                    let found = if q.songs_only {
+                        crate::innertube::search_songs(&app, &lang, &q.text).await
+                    } else {
+                        crate::innertube::search_tracks(&app, &lang, &q.text).await
+                    };
+                    if found.is_ok() || stop.load(Ordering::Relaxed) {
+                        return found;
+                    }
+                    if wait > 0 {
+                        tokio::time::sleep(Duration::from_secs(wait)).await;
+                    }
                 }
+                failed.fetch_add(1, Ordering::Relaxed);
+                Err("search failed".into())
             }
         };
         let on_each = {
@@ -300,8 +314,12 @@ pub async fn import_match(
             let c = *counts.lock().unwrap_or_else(|e| e.into_inner());
             send("cancelled", results.len(), (c.0, c.1, c.2));
         }
+        let note = match failed.load(Ordering::Relaxed) {
+            0 => col.truncated_note,
+            n => Some(format!("Не ответило поисков: {n}. Проверьте интернет и повторите подбор: часть песен могла попасть в «нет» по ошибке.")),
+        };
         result.collections.push(CollectionResult {
-            collection: CollectionMeta { id: col.id, service: col.service, kind: col.kind, name: col.name, truncated_note: col.truncated_note },
+            collection: CollectionMeta { id: col.id, service: col.service, kind: col.kind, name: col.name, truncated_note: note },
             results,
         });
         if cancelled {

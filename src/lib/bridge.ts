@@ -27,7 +27,8 @@ declare global {
       getLibrary: () => Promise<LibraryData>;
       getPlaybackState: () => Promise<PlaybackState>;
       fetchHomeFeed: (params?: string) => Promise<HomeShelf[]>;
-      searchMusic: (query: string) => Promise<SearchResponse>;
+      /** `quiet`: the app asks for itself, the search history stays as it is. */
+      searchMusic: (query: string, quiet?: boolean) => Promise<SearchResponse>;
       fetchCollection: (browseId: string, kind: string) => Promise<CollectionDetail>;
       fetchRadioMix: (videoId: string) => Promise<Track[]>;
       /** The uncensored version of a song (explicit release or an old upload). */
@@ -419,7 +420,7 @@ export const api = {
     return window.vanish.fetchHomeFeed(params);
   },
 
-  async searchMusic(query: string): Promise<SearchResponse> {
+  async searchMusic(query: string, quiet = false): Promise<SearchResponse> {
     if (!window.vanish) {
       const q = query.toLowerCase();
       const tracks = PREVIEW_TRACKS.filter(
@@ -449,7 +450,7 @@ export const api = {
         playlists: PREVIEW_SHELVES[2].items,
       };
     }
-    return window.vanish.searchMusic(query);
+    return window.vanish.searchMusic(query, quiet);
   },
 
   async fetchCollection(browseId: string, kind: string): Promise<CollectionDetail> {
@@ -550,6 +551,7 @@ export const api = {
     currentLyric?: string | null;
     shuffle?: boolean;
     repeatMode?: string;
+    isFavorite?: boolean;
   }): Promise<void> {
     if (!window.vanish) return;
     return window.vanish.syncUiMetadata(meta);

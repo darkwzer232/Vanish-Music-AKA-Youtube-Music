@@ -231,8 +231,8 @@ export const HomeView: React.FC = () => {
         </div>
       )}
 
-      {homeError && homeShelves.length === 0 && (
-        <div style={{ padding: "48px 0", display: "flex", flexDirection: "column", gap: 12, alignItems: "flex-start" }}>
+      {homeError && !homeLoading && (
+        <div style={{ padding: homeShelves.length ? "0 0 28px" : "48px 0", display: "flex", flexDirection: "column", gap: 12, alignItems: "flex-start" }}>
           <div style={{ fontWeight: 700, fontSize: 16 }}>
             {isEn ? "Could not load YouTube Music feed" : "Не удалось загрузить ленту YouTube Music"}
           </div>

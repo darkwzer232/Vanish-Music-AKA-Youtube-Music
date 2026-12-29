@@ -7,6 +7,7 @@ import type { CollectionDetail, NavTab } from "../types/music";
 import { pushLayer, removeLayers } from "./backStack";
 import { MiniPlayer } from "./MiniPlayer";
 import { MusicField } from "../components/Live";
+import { Particles } from "../components/Particles";
 import { useLens } from "../components/Glass";
 import { NowPlayingSheet } from "./NowPlayingSheet";
 import { EqSheet, QueueSheet, SleepSheet, TrackActionsSheet } from "./sheets";
@@ -93,6 +94,8 @@ const MobileApp: React.FC = () => {
       expectKey.current = null;
       if (expected === key) return;
     }
+    // A page chosen from the player's menus must not open underneath it.
+    setPlayerOpen(false);
 
     if (isRoot(activeTab)) {
       lastRoot.current = activeTab;
@@ -176,6 +179,7 @@ const MobileApp: React.FC = () => {
   return (
     <div className={`m-app ${hasTrack ? "has-mini" : ""}`}>
       <MusicField />
+      <Particles place="back" covered={playerOpen} />
       <main
         ref={scrollRef}
         className="m-scroll"

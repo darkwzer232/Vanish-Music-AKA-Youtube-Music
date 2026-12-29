@@ -20,8 +20,11 @@ interface Layer {
 
 const stack: Layer[] = [];
 let seq = 0;
-/** `popstate` events caused by our own history.go(-n) calls, to ignore. */
-let skipPops = 0;
+/** A history.go(-n) of ours is on its way: the `popstate` it brings is to be ignored. Only one at
+ *  a time, since the WebView may join two of them into one event. */
+let going = false;
+/** Entries still to be dropped once it landed. */
+let owed = 0;
 /** pushState calls held back until those traversals land (a push made while a traversal is
  *  pending could otherwise be undone by it). */
 let deferredPushes = 0;
@@ -35,13 +38,21 @@ function flushPushes() {
 }
 
 function onPopState() {
-  if (skipPops > 0) {
-    skipPops -= 1;
-    if (skipPops === 0) flushPushes();
+  if (going) {
+    going = false;
+    if (owed > 0) dropOwed();
+    else flushPushes();
     return;
   }
   const top = stack.pop();
   top?.close();
+}
+
+function dropOwed() {
+  const n = owed;
+  owed = 0;
+  going = true;
+  history.go(-n);
 }
 
 function install() {
@@ -55,7 +66,7 @@ export function pushLayer(close: () => void): number {
   install();
   seq += 1;
   stack.push({ id: seq, close });
-  if (skipPops > 0) deferredPushes += 1;
+  if (going) deferredPushes += 1;
   else history.pushState({ vsLayer: true }, "");
   return seq;
 }
@@ -75,8 +86,8 @@ export function removeLayers(ids: number[]) {
   deferredPushes -= cancelled;
   n -= cancelled;
   if (n > 0) {
-    skipPops += 1;
-    history.go(-n);
+    owed += n;
+    if (!going) dropOwed();
   }
 }
 

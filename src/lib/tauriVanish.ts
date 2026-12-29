@@ -16,6 +16,7 @@ import { knownOriginal, lookUp, videoFor } from "./originals";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AppSettings, CustomPlaylist, LibraryData, PlaybackState, SyncStatus, Track } from "../types/music";
 import type { ImportedCollection, ImportSaveRequest } from "../types/import";
@@ -186,16 +187,20 @@ function initPlayer(): Promise<PlaybackState> {
         void invoke("island_apply", { config: s.island }).catch(() => {});
         void applyDesktop(s);
       }
-      return invoke<PlaybackState>("player_init", {
+      const pb = await invoke<PlaybackState>("player_init", {
         track: last.track ?? null,
         videoId: last.track ? knownOriginal(last.track.id, s.uncensored !== false) : null,
         positionSec: last.positionSec || 0,
-        volume: last.volume || 75,
+        volume: last.volume ?? 75,
         rate: s.playbackRate || 1,
         normalize: Boolean(s.normalizeVolume),
         equalizer: s.equalizer,
         language: s.language,
       });
+      if (!isMainWindow()) return pb;
+      const modes = { shuffle: Boolean(last.shuffle), repeatMode: last.repeatMode ?? "off" };
+      await invoke("player_sync_meta", { meta: modes });
+      return { ...pb, ...modes };
     })();
     playerReady.catch(() => (playerReady = null));
   }
@@ -223,7 +228,8 @@ function on(channel: string, listener: (payload: any) => void): () => void {
   }
   let unlisten: UnlistenFn | null = null;
   let cancelled = false;
-  void listen(channel, (e) => listener(e.payload)).then((fn) => {
+  // Only what is meant for this window: without a target it also hears what the island is told.
+  void listen(channel, (e) => listener(e.payload), { target: getCurrentWindow().label }).then((fn) => {
     if (cancelled) fn();
     else unlisten = fn;
   });
@@ -316,6 +322,8 @@ async function saveImport(req: ImportSaveRequest) {
 const NO_DISCORD = { connected: false, username: null, error: null };
 type DiscordStatus = typeof NO_DISCORD | { connected: boolean; username: string | null; error: string | null };
 
+let shownZoom = 1;
+
 function applyDesktop(s: AppSettings): Promise<void> {
   const options = {
     hotkeys: s.hotkeys,
@@ -324,6 +332,10 @@ function applyDesktop(s: AppSettings): Promise<void> {
     discordRpc: Boolean(s.discordRpc),
     discordClientId: s.discordClientId || "",
   };
+  if (!isMobile && isMainWindow()) {
+    const zoom = Math.min(140, Math.max(80, s.uiScale || 100)) / 100;
+    if (zoom !== shownZoom) void getCurrentWebview().setZoom((shownZoom = zoom)).catch(() => {});
+  }
   return invoke<void>("desktop_apply", { options }).catch(() => {});
 }
 
@@ -403,9 +415,9 @@ function createApi(): VanishApi {
 
     // YouTube Music catalogue (src-tauri/src/innertube)
     fetchHomeFeed: async (params) => invoke("yt_home", { language: (await readSettings()).language, params: params ?? null }),
-    async searchMusic(query) {
+    async searchMusic(query, quiet) {
       const q = query.trim();
-      if (q) {
+      if (q && !quiet) {
         // The store updates its own copy of the history (runSearch), so no broadcast here.
         void changeLibrary(
           (l) => {
@@ -422,6 +434,9 @@ function createApi(): VanishApi {
     async syncYtmPlaylists() {
       const synced = await invoke<CustomPlaylist[]>("yt_synced_playlists", { language: (await readSettings()).language });
       const lib = await changeLibrary((l) => {
+        // The same list as before must stay the same: every difference goes to the other devices.
+        const since = new Map(l.playlists.map((p) => [p.id, p.createdAt]));
+        for (const p of synced) p.createdAt = since.get(p.id) ?? p.createdAt;
         l.playlists = [...l.playlists.filter((p) => !p.isYtmSynced), ...synced];
       });
       return lib.playlists;
@@ -505,7 +520,21 @@ function createApi(): VanishApi {
       void emitTo("island", "settings-updated", settingsCache);
       return eq;
     },
-    syncUiMetadata: (meta) => playerCall("player_sync_meta", { meta }),
+    async syncUiMetadata(meta) {
+      await playerCall("player_sync_meta", { meta });
+      const { shuffle, repeatMode } = meta as Partial<PlaybackState>;
+      if (!isMainWindow() || (shuffle === undefined && repeatMode === undefined)) return;
+      void changeLibrary(
+        (l) => {
+          l.lastSession = {
+            ...l.lastSession,
+            ...(shuffle === undefined ? {} : { shuffle }),
+            ...(repeatMode === undefined ? {} : { repeatMode }),
+          };
+        },
+        { lazy: true, broadcast: false }
+      );
+    },
 
     async saveSession(queue: Track[], queueIndex: number) {
       // Looked up ahead, so the next song starts without waiting.
@@ -521,6 +550,7 @@ function createApi(): VanishApi {
           const track = queue[queueIndex] ?? pb?.track ?? lib.lastSession.track;
           const saved = lib.lastSession.track?.id === track?.id ? lib.lastSession.positionSec : 0;
           lib.lastSession = {
+            ...lib.lastSession,
             track,
             positionSec: pb && pb.track?.id === track?.id ? pb.currentTime : saved,
             volume: pb?.volume ?? lib.lastSession.volume,

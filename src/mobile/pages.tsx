@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import type { HomeShelf, ShelfItem, Track } from "../types/music";
-import { formatRelativeTime } from "../lib/format";
+import { formatRelativeTime, trackCount } from "../lib/format";
 import { SettingsView } from "../components/views/SettingsView";
 import { ImportView } from "../components/views/ImportView";
 import {
@@ -65,8 +65,8 @@ const PlayButtons: React.FC<{ tracks: Track[] }> = ({ tracks }) => {
 };
 
 /** A long track list rendered in chunks. */
-const TrackList: React.FC<{ tracks: Track[]; numbered?: boolean }> = ({ tracks, numbered }) => {
-  const [count, sentinel] = useIncremental(tracks.length);
+const TrackList: React.FC<{ tracks: Track[]; numbered?: boolean; place?: string }> = ({ tracks, numbered, place }) => {
+  const [count, sentinel] = useIncremental(tracks.length, 50, place);
   return (
     <div className="m-list">
       {tracks.slice(0, count).map((tr, i) => (
@@ -156,7 +156,7 @@ export const HomePage: React.FC = () => {
         ))}
       </div>
 
-      {error && !shelves.length ? (
+      {error && !loading && (
         <Empty
           text={m.loadError}
           action={
@@ -165,7 +165,8 @@ export const HomePage: React.FC = () => {
             </button>
           }
         />
-      ) : loading && !shelves.length ? (
+      )}
+      {loading && !shelves.length ? (
         <Spinner />
       ) : (
         <div className={loading ? "m-dim" : ""}>
@@ -190,6 +191,7 @@ export const SearchPage: React.FC = () => {
   const { t, m } = useStrings();
   const result = useAppStore((s) => s.searchResult);
   const loading = useAppStore((s) => s.searchLoading);
+  const failed = useAppStore((s) => s.searchError);
   const storedQuery = useAppStore((s) => s.searchQuery);
   const history = useAppStore((s) => s.library.searchHistory);
   const st = useAppStore.getState;
@@ -212,7 +214,7 @@ export const SearchPage: React.FC = () => {
     void st().runSearch(clean);
   };
 
-  const showHistory = (focused && !q.trim()) || (!result && !loading);
+  const showHistory = (focused && !q.trim()) || (!result && !loading && !failed);
 
   return (
     <div className="m-page">
@@ -276,6 +278,15 @@ export const SearchPage: React.FC = () => {
         )
       ) : loading ? (
         <Spinner />
+      ) : failed ? (
+        <Empty
+          text={m.loadError}
+          action={
+            <button className="m-btn tonal" onClick={() => submit(storedQuery || q)}>
+              {m.retry}
+            </button>
+          }
+        />
       ) : result ? (
         <SearchResults filter={filter} setFilter={setFilter} />
       ) : null}
@@ -383,7 +394,7 @@ const FavoritesTab: React.FC = () => {
   return (
     <>
       <PlayButtons tracks={favorites} />
-      <TrackList tracks={favorites} />
+      <TrackList tracks={favorites} place="favorites" />
     </>
   );
 };
@@ -445,7 +456,7 @@ const PlaylistsTab: React.FC = () => {
               <div className="m-row-title">{pl.name}</div>
               <div className="m-row-sub">
                 {pl.isYtmSynced ? t.ytmSyncedBadge : t.localBadge}
-                {pl.tracks.length ? ` · ${pl.tracks.length} ${t.tracksCount}` : ""}
+                {pl.tracks.length ? ` · ${trackCount(pl.tracks.length, t.tracksCount === "tracks")}` : ""}
               </div>
             </div>
             <button
@@ -544,7 +555,7 @@ const HistoryTab: React.FC = () => {
   const history = useAppStore((s) => s.library.history);
   const lang = useAppStore((s) => s.settings.language);
   const tracks = useMemo(() => history.map((h) => h.track), [history]);
-  const [count, sentinel] = useIncremental(history.length);
+  const [count, sentinel] = useIncremental(history.length, 50, "history");
   if (!history.length) return <Empty icon={<History size={36} strokeWidth={1.4} />} text={m.emptyHistory} />;
   return (
     <>
@@ -573,7 +584,10 @@ const HistoryTab: React.FC = () => {
 
 export const CollectionPage: React.FC = () => {
   const { m } = useStrings();
-  const col = useAppStore((s) => s.activeCollection);
+  const stored = useAppStore((s) => s.activeCollection);
+  // The user's own playlist is read from the library: removed and added songs show at once.
+  const own = useAppStore((s) => (stored ? s.library.playlists.find((p) => p.id === stored.id && !p.isYtmSynced) : undefined));
+  const col = stored && own ? { ...stored, title: own.name, tracks: own.tracks } : stored;
   const loading = useAppStore((s) => s.collectionLoading);
   const [expanded, setExpanded] = useState(false);
 
@@ -606,7 +620,7 @@ export const CollectionPage: React.FC = () => {
         )}
       </div>
       <PlayButtons tracks={col.tracks} />
-      <TrackList tracks={col.tracks} numbered={col.kind === "album"} />
+      <TrackList tracks={col.tracks} place={`collection:${col.id}`} numbered={col.kind === "album"} />
       {col.related.length > 0 && <CardShelf title={m.related} items={col.related} />}
     </div>
   );
