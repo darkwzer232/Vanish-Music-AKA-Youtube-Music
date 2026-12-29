@@ -98,7 +98,15 @@ fn create(app: &AppHandle, cfg: &IslandConfig) -> tauri::Result<WebviewWindow> {
         return Ok(w);
     }
     let (x, y) = origin(app, cfg).unwrap_or((0.0, 8.0));
-    let w = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("island.html".into()))
+    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("island.html".into()));
+    // It shares the main window's WebView2 profile, and Windows refuses a second window whose
+    // browser arguments differ.
+    #[cfg(windows)]
+    let builder = match app.config().app.windows.first().and_then(|w| w.additional_browser_args.as_deref()) {
+        Some(args) => builder.additional_browser_args(args),
+        None => builder,
+    };
+    let w = builder
         .title("")
         .position(x, y)
         .inner_size(WIDTH, HEIGHT)
@@ -115,6 +123,8 @@ fn create(app: &AppHandle, cfg: &IslandConfig) -> tauri::Result<WebviewWindow> {
         .focused(false)
         .visible(false)
         .build()?;
+    // Linux: only a window that has been shown can do this, see show().
+    #[cfg(not(target_os = "linux"))]
     let _ = w.set_ignore_cursor_events(true);
     let win = w.clone();
     w.on_window_event(move |e| {
@@ -181,6 +191,8 @@ pub fn is_visible(_app: &AppHandle) -> bool {
 
 fn show(w: &WebviewWindow) {
     let _ = w.show();
+    #[cfg(target_os = "linux")]
+    let _ = w.set_ignore_cursor_events(w.state::<Island>().lock().ignoring);
     VISIBLE.store(true, Ordering::Relaxed);
     #[cfg(desktop)]
     let _ = w.set_always_on_top(true);

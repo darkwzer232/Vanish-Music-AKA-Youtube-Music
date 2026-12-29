@@ -433,17 +433,10 @@ export const useSocial = create<SocialState>((set, get) => ({
   leaveRoom: async () => {
     stopRoomSync?.();
     stopRoomSync = null;
-    roomEntries++;
-    const sb = client;
-    const open = [roomChannel, requestChannel].filter((c) => c !== null);
-    roomChannel = null;
-    requestChannel = null;
+    const closed = closeChannels();
     if (get().room) set({ room: null });
     void publishNowPlaying();
-    if (sb && open.length) {
-      closing = Promise.all([closing, ...open.map((c) => sb.removeChannel(c))]).catch(() => undefined);
-    }
-    await closing;
+    await closed;
   },
 }));
 
@@ -544,13 +537,35 @@ async function refreshLinks() {
   }
 }
 
-function joined(ch: RealtimeChannel) {
+/** Also ends whatever still waits for the old channels (roomEntries). */
+function closeChannels(): Promise<unknown> {
+  roomEntries++;
+  const sb = client;
+  const open = [roomChannel, requestChannel].filter((c) => c !== null);
+  roomChannel = null;
+  requestChannel = null;
+  if (sb && open.length) {
+    closing = Promise.all([closing, ...open.map((c) => sb.removeChannel(c))]).catch(() => undefined);
+  }
+  return closing;
+}
+
+/** Resolves on the first join. After that the library rejoins by itself when the connection
+ *  returns (`again`), but not when the server closed the channel, e.g. over an old token (`lost`). */
+function joined(ch: RealtimeChannel, again: () => void, lost: () => void) {
+  let open = false;
   return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Комната не отвечает")), 10_000);
     ch.subscribe((status, err) => {
       if (status === "SUBSCRIBED") {
         clearTimeout(timer);
+        if (open) again();
+        open = true;
         resolve();
+      } else if (status === "CLOSED") {
+        clearTimeout(timer);
+        if (open) lost();
+        else reject(new Error("Комната закрылась"));
       } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
         clearTimeout(timer);
         reject(new Error(err?.message ? friendlyError(err) : "Не удалось подключиться к комнате"));
@@ -559,18 +574,34 @@ function joined(ch: RealtimeChannel) {
   });
 }
 
-async function enterRoom(code: string, host: boolean) {
+/** The server closed the room's channel: come back to the same room until the user leaves it. */
+async function reopenRoom(code: string, host: boolean) {
+  void closeChannels();
+  for (let wait = 1000; ; wait = Math.min(wait * 2, 15_000)) {
+    const mine = roomEntries;
+    await new Promise((r) => setTimeout(r, wait));
+    if (mine !== roomEntries || useSocial.getState().room?.code !== code) return;
+    try {
+      await enterRoom(code, host, true);
+      return;
+    } catch {
+      // still offline: try again
+    }
+  }
+}
+
+async function enterRoom(code: string, host: boolean, back = false) {
   const st = useSocial.getState();
   if (!client || !session) throw new Error("Сначала войдите в синхронизацию");
   const sb = client;
-  const leaving = st.leaveRoom();
+  const leaving = back ? closeChannels() : st.leaveRoom();
   const mine = roomEntries;
   const current = () => mine === roomEntries && client === sb;
   const me = session.userId;
   await leaving;
   if (!current()) return;
   const name = myName();
-  if (host) {
+  if (host && !back) {
     // First: from here on the server lets nobody else broadcast in this room.
     const r = await sb.rpc("social_open_room", { room_code: code });
     if (r.error) throw new Error(friendlyError(r.error));
@@ -617,16 +648,27 @@ async function enterRoom(code: string, host: boolean) {
   };
 
   try {
-    await Promise.all([joined(ch), joined(req)]);
+    const again = () => {
+      if (!current()) return;
+      // The server forgot us with the old connection.
+      void ch.track({ name, host });
+      if (guest) void ask.send({ type: "broadcast", event: "hello", payload: {} });
+    };
+    const lost = () => {
+      if (current()) void reopenRoom(code, host);
+    };
+    await Promise.all([joined(ch, again, lost), joined(req, () => {}, lost)]);
     if (current()) await ch.track({ name, host });
   } catch (e) {
     // Leaving removes the channels; when overtaken, whoever overtook us has done it.
     if (!current()) return;
-    await useSocial.getState().leaveRoom();
+    await (back ? closeChannels() : useSocial.getState().leaveRoom());
     throw e;
   }
   if (!current()) return;
-  useSocial.setState({ room: { code, host, members: [], hostName: host ? name : "", hostOnline: host, held: false } });
+  const before = back ? useSocial.getState().room : null;
+  useSocial.setState({ room: before ?? { code, host, members: [], hostName: host ? name : "", hostOnline: host, held: false } });
+  stopRoomSync?.();
   // Who is here may have arrived before there was a room to show it in.
   if (Object.keys(ch.presenceState()).length) showMembers();
   if (guest) {
@@ -640,12 +682,18 @@ async function enterRoom(code: string, host: boolean) {
 
 /** Host: send the state on every change of track or play/pause, on seeks, and every 5 s. */
 function startHostSync(ch: RealtimeChannel): () => void {
-  const send = () => void ch.send({ type: "broadcast", event: "state", payload: { ...snapshot(), req: true } });
+  let sentAt = 0;
+  const send = () => {
+    sentAt = Date.now();
+    void ch.send({ type: "broadcast", event: "state", payload: { ...snapshot(), req: true } });
+  };
   let last = snapshot();
   const unsub = useProgressStore.subscribe((p) => {
     const now = snapshot();
     const jumped = !p.isBuffering && Math.abs(now.positionSec - targetPosition(last, Date.now())) > DRIFT_SEC;
-    if (now.track?.id !== last.track?.id || now.playing !== last.playing || now.rate !== last.rate || jumped) {
+    // Timers sleep in a hidden window; the player's reports still come.
+    const late = Date.now() - sentAt >= 5500;
+    if (now.track?.id !== last.track?.id || now.playing !== last.playing || now.rate !== last.rate || jumped || late) {
       last = now;
       send();
     }

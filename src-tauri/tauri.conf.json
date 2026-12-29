@@ -21,7 +21,8 @@
         "minHeight": 540,
         "decorations": false,
         "center": true,
-        "backgroundColor": "#0c0c10"
+        "backgroundColor": "#0c0c10",
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling"
       }
     ],
     "security": {

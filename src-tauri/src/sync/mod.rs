@@ -554,7 +554,8 @@ impl Actor {
             return Err(Fail::SignedOut);
         }
         if let Some((t, exp)) = &self.access {
-            if *exp > Instant::now() + Duration::from_secs(60) {
+            // Early enough for an open room: the server closes it the moment its token expires.
+            if *exp > Instant::now() + Duration::from_secs(300) {
                 return Ok(t.clone());
             }
         }

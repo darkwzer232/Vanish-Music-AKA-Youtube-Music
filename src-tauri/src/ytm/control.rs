@@ -361,7 +361,12 @@ impl Controller {
 
         let just_toggled = now.saturating_sub(self.last_toggle_ms) < 1100;
         let just_seeked = now.saturating_sub(self.last_seek_ms) < 1300;
-        let current_time = if just_seeked && (snap.current_time - self.last_seek_target).abs() > 3.0 {
+        // After a switch the page still tells about the song before for a second or two. Its
+        // position must not pass for the new one's: a room's guests would be sent there.
+        let other_song = !expected.is_empty() && snap.video_id != expected && now.saturating_sub(self.last_switch_ms) < 8000;
+        let current_time = if other_song {
+            self.position
+        } else if just_seeked && (snap.current_time - self.last_seek_target).abs() > 3.0 {
             self.last_seek_target
         } else {
             snap.current_time
@@ -407,7 +412,7 @@ impl Controller {
         }
 
         (
-            Telemetry { current_time, duration: snap.duration, is_playing, is_buffering, spectrum },
+            Telemetry { current_time, duration: if other_song { 0.0 } else { snap.duration }, is_playing, is_buffering, spectrum },
             actions,
         )
     }
@@ -430,6 +435,19 @@ mod tests {
         let ended = Snapshot { ended: true, paused: true, current_time: 200.0, ..snap("abc") };
         assert!(c.on_snapshot(&ended, 3500).1.contains(&Action::Ended));
         assert!(!c.on_snapshot(&ended, 4000).1.contains(&Action::Ended));
+    }
+
+    #[test]
+    fn the_old_page_does_not_lend_its_position_to_the_new_track() {
+        let mut c = Controller::default();
+        c.on_play_track("abc", 0.0, true, 0);
+        let old = Snapshot { is_playing: true, current_time: 180.0, ..snap("abc") };
+        assert_eq!(c.on_snapshot(&old, 10_000).0.current_time, 180.0);
+        c.on_play_track("new", 5.0, true, 10_100);
+        let (t, _) = c.on_snapshot(&old, 10_500);
+        assert_eq!((t.current_time, t.duration), (5.0, 0.0));
+        let new = Snapshot { is_playing: true, current_time: 6.0, ..snap("new") };
+        assert_eq!(c.on_snapshot(&new, 12_000).0.current_time, 6.0);
     }
 
     fn ticks_to_reload(c: &mut Controller, snap: Option<&Snapshot>, now: u64) -> (u32, Reload) {

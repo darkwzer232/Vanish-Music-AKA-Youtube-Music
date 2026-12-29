@@ -1020,9 +1020,15 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
   });
 
   // High-frequency progress ticks ONLY update lightweight useProgressStore (0 full-app re-renders!)
-  api.listenEvent<PlaybackTick>("playback-tick", (tick) => {
-    useProgressStore.getState().setTick(tick);
+  api.listenEvent<PlaybackTick & { track?: Track | null }>("playback-tick", ({ track, ...tick }) => {
     const st = get();
+    if (track && st.playback.track && track.id !== st.playback.track.id) {
+      // Still about the song before: its position means nothing for the one on screen.
+      const { isPlaying, isBuffering, spectrum } = tick;
+      useProgressStore.getState().setTick({ isPlaying, isBuffering, spectrum });
+      return;
+    }
+    useProgressStore.getState().setTick(tick);
     const synced = st.lyrics?.synced || [];
     if (synced.length > 0) {
       const idx = findActiveLyricIndex(synced, tick.currentTime);
